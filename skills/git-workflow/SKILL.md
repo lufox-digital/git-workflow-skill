@@ -18,7 +18,7 @@ allowed-tools: Bash(git:*) Bash(gh:*) Read Write
 
 Releases: `github-release`. BLOCKED-PR diagnosis: `github-project`.
 
-**GitHub first.** `pr-status.sh` also reads a GitLab merge request (`-R host/group/project <iid>`, needs `glab`) and prints the `glab` merge command; `pr-merge.sh`, `pr-sweep.sh`, the merge gate and review-thread handling speak GitHub only. For the rest of a GitLab merge request the `glab` calls are in `references/pull-request-workflow.md` § *GitLab: the same gate with `glab`*.
+**GitHub first.** `pr-status.sh` also reads a GitLab merge request (`-R host/group/project <iid>`, needs `glab`) and prints the `glab` merge command; `pr-merge.sh`, `pr-sweep.sh`, the merge gate and review-thread handling speak GitHub only. For the rest of a GitLab merge request the `glab` calls are in `references/pull-request-workflow.md` § *GitLab: the same gate with `glab`*. For Forgejo/Gitea (signed local merge, "Autodetect manual merge", repository merge settings via the API) see § *Forgejo / Gitea*.
 
 ## Critical Rules (Non-Negotiable)
 
