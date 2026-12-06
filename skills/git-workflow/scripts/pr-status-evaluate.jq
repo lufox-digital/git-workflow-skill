@@ -54,7 +54,13 @@
                 run_number: (.checkSuite.workflowRun.runNumber // null),
                 workflow: (.checkSuite.workflowRun.workflow.databaseId // null),
                 event: (.checkSuite.workflowRun.event // null),
-                suite_done: ((.checkSuite.status // "COMPLETED") == "COMPLETED")}
+                suite_done: ((.checkSuite.status // "COMPLETED") == "COMPLETED"),
+                # A step under continue-on-error that fails leaves the job
+                # green and only a failure annotation on the run. On
+                # agent-system-evals#132 the advisory version check failed
+                # that way and the gate read the pull request as mergeable.
+                failure_annotation: ([.annotations.nodes[]? | select(.annotationLevel == "FAILURE")
+                                      | .message // ""] | first)}
           else {name: .context, state: (if .state == "SUCCESS" then "PASS"
                                         elif .state == "PENDING" then "PENDING"
                                         else "FAIL" end), url: .targetUrl}
@@ -505,6 +511,7 @@
         | . + {newer_run: $newer.id}]) as $superseded
     | ($cancelled_all | map(select(.name as $n | ($superseded | map(.name) | index($n)) == null))) as $cancelled
     | ($checks | map(select(.state=="NOSTART"))) as $not_started
+    | ($checks | map(select(.state=="PASS" and .failure_annotation != null))) as $passed_with_failure
     | (($checks | map(select(.state=="FAIL"))) + $cancelled + $not_started) as $failing
     | ($checks | map(select(.state=="QUEUED"))) as $queued
     | ($checks | map(select(.state=="PENDING"))) as $running
@@ -555,6 +562,11 @@
           # replaces: wait for that run, never re-run the old one (#439).
           superseded: ($superseded|map({name: (.name|gsub("\\s+";" ")|.[0:90]), run, newer_run})),
           not_started: ($not_started|map(.name|gsub("\\s+";" ")|.[0:90])),
+          # Green checks whose run carries a failure annotation; display, and
+          # pr-merge.sh refuses them without --accept-step-failures.
+          passed_with_failure: ($passed_with_failure|map({name: (.name|gsub("\\s+";" ")|.[0:90]),
+                                                         message: (.failure_annotation|gsub("\\s+";" ")|.[0:200]),
+                                                         url})),
           # The runs to re-run, and which of them still have a job going: a
           # run is re-runnable only once all of its jobs have concluded. The
           # check suite of the row is the run, and its status covers jobs the

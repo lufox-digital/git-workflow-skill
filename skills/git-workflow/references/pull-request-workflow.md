@@ -467,6 +467,21 @@ gates on it, and the comment names no commit, so it is the latest analysis
 rather than provably the head. Before merging, read the issues it links and fix
 them in the PR or decide to accept them; do not leave them for `main`.
 
+**A green check can hide a failed step.** A step under `continue-on-error`
+that fails leaves its job green, and only a failure annotation on the run
+("Process completed with exit code 1.") says so. On
+`lufox-digital/agent-system-evals#132` the advisory version check failed that
+way and the gate read the pull request as mergeable; a reviewer found the
+missing version bump. Any failure annotation on a green run counts, also one a
+problem matcher wrote for a tool that exited 0. The read takes the first ten
+annotations of each check run, so a failure annotation behind ten others is not
+seen; on a run with many warnings, read its annotations yourself before
+merging. `pr-status.sh` lists such checks in
+`checks.passed_with_failure` ({name, message, url}) and prints a `step failed`
+line; NEXT is unchanged. `pr-merge.sh` refuses the merge with exit 2 and names
+each check. Read the run, fix what the step asked for, or merge with
+`--accept-step-failures` when the failure is accepted.
+
 When *both* reviewers are walled — Copilot out of monthly quota, CodeRabbit rate
 limited — no bot review is obtainable and the documented path is to read the diff
 yourself and merge on the attestation (`pr-merge.sh --self-reviewed`), noting in

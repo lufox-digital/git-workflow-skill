@@ -156,6 +156,9 @@
 #
 # `checks` is {total,pass,fail,pending,skip,...} and `next` is
 # {action,why,cmd} — the same two things the prose rendering leads with.
+# `checks.passed_with_failure` lists green check runs whose run carries a
+# failure annotation (a step under continue-on-error failed): {name, message,
+# url}. It never changes `next`; pr-merge.sh refuses on it.
 # On `investigate` only, `next.evidence` carries what the extra reads found
 # (ruleset rules, classic branch protection, required contexts per reporting
 # app, failed suites outside the rollup, pull_request rule parameters,
@@ -533,7 +536,7 @@ collect_raw() {
             # runner ever picked up; see NOSTART below.
             ... on CheckRun{ id name conclusion status detailsUrl startedAt
               steps(first:1){ totalCount }
-              annotations(first:10){ nodes{ message } }
+              annotations(first:10){ nodes{ message annotationLevel } }
               checkSuite{ status workflowRun{ databaseId runNumber event createdAt url
                 workflow{ databaseId name } } } }
             ... on StatusContext{ id context state targetUrl }
@@ -555,7 +558,7 @@ collect_context_page() {
       statusCheckRollup{contexts(first:100,after:$cursor){totalCount pageInfo{hasNextPage endCursor} nodes{
         __typename
         ... on CheckRun{id name conclusion status detailsUrl startedAt
-          steps(first:1){totalCount} annotations(first:10){nodes{message}}
+          steps(first:1){totalCount} annotations(first:10){nodes{message annotationLevel}}
           checkSuite{status workflowRun{databaseId runNumber event createdAt url workflow{databaseId name}}}}
         ... on StatusContext{id context state targetUrl}
       }}}
@@ -876,6 +879,7 @@ render() {
        + (if .viewer_is_contributor then "a maintainer has to re-run it once that run has completed"
           else "gh run rerun <run> --failed once that run has completed" end)
        + " (run \(.checks.not_started_runs|map(tostring)|join(", "))), do not debug" else empty end),
+    (if ((.checks.passed_with_failure // [])|length) > 0 then "  step failed : \(.checks.passed_with_failure|map(.name)|join(", ")) passed, but the run carries a failure annotation (\(.checks.passed_with_failure[0].message)), for example from a step under continue-on-error; read the run before merging, pr-merge.sh asks for --accept-step-failures" else empty end),
     (if .checks.stale > 0 then "  stale       : \(.checks.stale) cancelled row(s) from a superseded run, ignored" else empty end),
     (if (.checks.failing_required|length) > 0 then "  ^ REQUIRED  : \(.checks.failing_required|join(", "))" else empty end),
     "  rulesets    : \(if (.rulesets|length)>0 then (.rulesets|join(", ")) else "none" end)",
