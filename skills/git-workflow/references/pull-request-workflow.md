@@ -473,7 +473,10 @@ that fails leaves its job green, and only a failure annotation on the run
 `lufox-digital/agent-system-evals#132` the advisory version check failed that
 way and the gate read the pull request as mergeable; a reviewer found the
 missing version bump. Any failure annotation on a green run counts, also one a
-problem matcher wrote for a tool that exited 0. `pr-status.sh` lists such checks in
+problem matcher wrote for a tool that exited 0. The read takes the first ten
+annotations of each check run, so a failure annotation behind ten others is not
+seen; on a run with many warnings, read its annotations yourself before
+merging. `pr-status.sh` lists such checks in
 `checks.passed_with_failure` ({name, message, url}) and prints a `step failed`
 line; NEXT is unchanged. `pr-merge.sh` refuses the merge with exit 2 and names
 each check. Read the run, fix what the step asked for, or merge with
