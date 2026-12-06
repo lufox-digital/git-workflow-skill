@@ -28,6 +28,13 @@
 #                                     # to this pull request's base first, then
 #                                     # merge. Without the flag the merge is
 #                                     # refused (exit 2) with the commands.
+#   pr-merge.sh -R owner/repo 123 --accept-step-failures
+#                                     # a green check carries a failure
+#                                     # annotation: a step under
+#                                     # continue-on-error failed. The operator
+#                                     # has read the run and accepts it.
+#                                     # Without the flag the merge is refused
+#                                     # (exit 2) with each check and message.
 #   pr-merge.sh -R owner/repo 123 --self-reviewed
 #                                     # the review the gate demands is one an
 #                                     # exhausted Copilot quota (or two failed
@@ -128,7 +135,7 @@ skill_version() {
     printf 'path: %s/%s\n' "$here" "$(basename "${BASH_SOURCE[0]}")"
 }
 
-REPO=""; PR=""; DRY=0; SELF_REVIEWED=0; RETARGET=0; WAIT=0; REQUEST_CR=0
+REPO=""; PR=""; DRY=0; SELF_REVIEWED=0; RETARGET=0; WAIT=0; REQUEST_CR=0; ACCEPT_STEP_FAILURES=0
 WAIT_INTERVAL=20; WAIT_MAX=3600; WAIT_TUNED=0
 # One read during --wait may take at most this long (the bound pr-status.sh
 # puts on its own rate-limit lookup).
@@ -144,6 +151,7 @@ while [ $# -gt 0 ]; do
     --dry-run) DRY=1; shift ;;
     --self-reviewed) SELF_REVIEWED=1; shift ;;
     --retarget-stacked) RETARGET=1; shift ;;
+    --accept-step-failures) ACCEPT_STEP_FAILURES=1; shift ;;
     --wait) WAIT=1; shift ;;
     --request-coderabbit) REQUEST_CR=1; shift ;;
     --interval) need "$@"; WAIT_INTERVAL="$2"; WAIT_TUNED=1; shift 2 ;;
@@ -833,6 +841,22 @@ if [ -n "$STACKED" ] || [ -n "$STACKED_UNKNOWN" ]; then
       exit 2
     fi
   fi
+fi
+
+# A step under continue-on-error that fails leaves its check green, and only a
+# failure annotation on the run says so. agent-system-evals#132 nearly merged
+# without the version bump its advisory check had asked for. Before any
+# retarget, so a refusal changes nothing.
+STEP_FAILURES=$(jq -r '(.checks.passed_with_failure // [])[] | "    \(.name): \(.message)\(if .url then " (\(.url))" else "" end)"' <<<"$STATUS") \
+  || die "pr-status.sh returned unexpected JSON"
+if [ -n "$STEP_FAILURES" ] && [ "$ACCEPT_STEP_FAILURES" != "1" ]; then
+  {
+    printf 'pr-merge: not merging %s#%s — these checks passed, but their run carries a failure annotation (for example a step under continue-on-error that failed):\n' "$REPO" "$PR"
+    printf '%s\n' "$STEP_FAILURES"
+    printf '  Read each run. If the failures are accepted, run this script again with --accept-step-failures.\n'
+  } >&2
+  # 2: waiting does not change a finished run.
+  exit 2
 fi
 
 if [ "${#RETARGET_CMDS[@]}" -gt 0 ]; then
