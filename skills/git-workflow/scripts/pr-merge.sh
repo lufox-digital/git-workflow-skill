@@ -704,11 +704,15 @@ if [ "$ACTION" != "merge" ]; then
   # a request-review that appeared while waiting needs the same command again.
   if [ "$WAIT" = "1" ] && [ "$SELF_REVIEWED" = "1" ] && [ "$GATE_WAITED" = "1" ] \
      && [ "$ACTION" = "request-review" ]; then
-    case "$(printf '%s' "$STATUS" | jq -r '.next.reason // ""' 2>/dev/null)" in
-      review-required|bot-review-unsatisfiable)
-        printf 'pr-merge: --self-reviewed posted no attestation: request-review appeared while waiting, and the attestation is posted only on the first read of the gate. Run the same command again to post it for %s and merge.\n' \
-          "$(printf '%s' "$STATUS" | jq -r '(.headOid // "") | .[0:12]' 2>/dev/null)" >&2 ;;
-    esac
+    # Only where a re-run can attest: a reason --self-reviewed accepts, and a
+    # caller who is the PR's human author (the checks above refuse the rest).
+    if printf '%s' "$STATUS" | jq -e '
+         ((.next.reason // "") | IN("review-required", "bot-review-unsatisfiable"))
+         and (.viewer_is_author == true) and ((.author_is_bot // false) | not)' \
+         >/dev/null 2>&1; then
+      printf 'pr-merge: --self-reviewed posted no attestation: request-review appeared while waiting, and the attestation is posted only on the first read of the gate. Run the same command again to post it for %s and merge.\n' \
+        "$(printf '%s' "$STATUS" | jq -r '(.headOid // "") | .[0:12]' 2>/dev/null)" >&2
+    fi
   fi
   exit 1
 fi

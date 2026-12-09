@@ -264,7 +264,7 @@ echo "case 13: --self-reviewed --wait, review in flight turns into request-revie
 reset
 st status.1.json await-review "$RWHY"
 st status.json request-review "no review on the head"
-sed -i 's/"method": "--merge"/"method": "--merge", "reason": "bot-review-unsatisfiable"/' "$STUB_DIR/status.json"
+sed -i 's/"method": "--merge"/"method": "--merge", "reason": "bot-review-unsatisfiable"/; s/"author": "me"/"author": "me", "viewer_is_author": true/' "$STUB_DIR/status.json"
 out=$(run --wait --self-reviewed); rc=$?
 check "exit code" "1" "$rc"
 says  "names the step" "not merging o/r#745 — request-review" "$(cat "$STUB_DIR/err")"
@@ -275,7 +275,7 @@ echo "case 14: --self-reviewed --wait, request-review the author may not satisfy
 reset
 st status.1.json await-review "$RWHY"
 st status.json request-review "approval required"
-sed -i 's/"method": "--merge"/"method": "--merge", "reason": "last-push-approval"/' "$STUB_DIR/status.json"
+sed -i 's/"method": "--merge"/"method": "--merge", "reason": "last-push-approval"/; s/"author": "me"/"author": "me", "viewer_is_author": true/' "$STUB_DIR/status.json"
 out=$(run --wait --self-reviewed); rc=$?
 check "exit code" "1" "$rc"
 says_not "no re-run advice" "Run the same command again" "$(cat "$STUB_DIR/err")"
@@ -285,8 +285,26 @@ echo "case 15: --wait without --self-reviewed, request-review appears while wait
 reset
 st status.1.json await-review "$RWHY"
 st status.json request-review "no review on the head"
-sed -i 's/"method": "--merge"/"method": "--merge", "reason": "bot-review-unsatisfiable"/' "$STUB_DIR/status.json"
+sed -i 's/"method": "--merge"/"method": "--merge", "reason": "bot-review-unsatisfiable"/; s/"author": "me"/"author": "me", "viewer_is_author": true/' "$STUB_DIR/status.json"
 out=$(run --wait); rc=$?
+check "exit code" "1" "$rc"
+says_not "no re-run advice" "Run the same command again" "$(cat "$STUB_DIR/err")"
+
+echo "case 16: --self-reviewed --wait on a bot-authored PR, request-review appears while waiting — no re-run advice"
+reset
+st status.1.json await-review "$RWHY"
+st status.json request-review "no review on the head"
+sed -i 's/"method": "--merge"/"method": "--merge", "reason": "bot-review-unsatisfiable"/; s/"author": "me"/"author": "renovate", "author_is_bot": true, "viewer_is_author": false/' "$STUB_DIR/status.json"
+out=$(run --wait --self-reviewed); rc=$?
+check "exit code" "1" "$rc"
+says_not "no re-run advice" "Run the same command again" "$(cat "$STUB_DIR/err")"
+
+echo "case 17: --self-reviewed --wait by someone other than the author — no re-run advice"
+reset
+st status.1.json await-review "$RWHY"
+st status.json request-review "no review on the head"
+sed -i 's/"method": "--merge"/"method": "--merge", "reason": "bot-review-unsatisfiable"/; s/"author": "me"/"author": "someone", "viewer_is_author": false/' "$STUB_DIR/status.json"
+out=$(run --wait --self-reviewed); rc=$?
 check "exit code" "1" "$rc"
 says_not "no re-run advice" "Run the same command again" "$(cat "$STUB_DIR/err")"
 
