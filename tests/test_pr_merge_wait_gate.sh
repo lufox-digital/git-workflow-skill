@@ -308,6 +308,14 @@ out=$(run --wait --self-reviewed); rc=$?
 check "exit code" "1" "$rc"
 says_not "no re-run advice" "Run the same command again" "$(cat "$STUB_DIR/err")"
 
+echo "case 18: --self-reviewed --wait, the attestation is already on the head and the gate still asks for a review on the first read — no re-run advice"
+reset
+st status.json request-review "no review on the head"
+sed -i 's/"method": "--merge"/"method": "--merge", "reason": "bot-review-unsatisfiable"/; s/"author": "me"/"author": "me", "viewer_is_author": true, "self_review_on_head": true/' "$STUB_DIR/status.json"
+out=$(run --wait --self-reviewed); rc=$?
+check "exit code" "1" "$rc"
+says_not "no re-run advice" "Run the same command again" "$(cat "$STUB_DIR/err")"
+
 if [ "$fail" -eq 0 ]; then
     echo "all pass"
 else
