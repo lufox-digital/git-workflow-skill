@@ -699,6 +699,17 @@ if [ "$ACTION" != "merge" ]; then
     exit 0
   fi
   printf 'pr-merge: not merging %s#%s — %s: %s\n' "$REPO" "$PR" "$ACTION" "$WHY" >&2
+  # The advice in WHY says to use --self-reviewed, which reads as if the flag
+  # were missing. Under --wait it posts only on the first read (see above), so
+  # a request-review that appeared while waiting needs the same command again.
+  if [ "$WAIT" = "1" ] && [ "$SELF_REVIEWED" = "1" ] && [ "$GATE_WAITED" = "1" ] \
+     && [ "$ACTION" = "request-review" ]; then
+    case "$(printf '%s' "$STATUS" | jq -r '.next.reason // ""' 2>/dev/null)" in
+      review-required|bot-review-unsatisfiable)
+        printf 'pr-merge: --self-reviewed posted no attestation: request-review appeared while waiting, and the attestation is posted only on the first read of the gate. Run the same command again to post it for %s and merge.\n' \
+          "$(printf '%s' "$STATUS" | jq -r '(.headOid // "") | .[0:12]' 2>/dev/null)" >&2 ;;
+    esac
+  fi
   exit 1
 fi
 
