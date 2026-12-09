@@ -251,6 +251,19 @@ check "settled" "true" "$(jq -r .checks_settled <<<"$out")"
 echo '[{"name": "deploy", "status": "manual", "allow_failure": false}, {"name": "rollout", "status": "scheduled", "allow_failure": false}]' > "$FX/jobs.json"
 check "a delayed job under a manual pipeline is not settled" "false" "$(run --json | jq -r .checks_settled)"
 
+echo "case 18: merge settings other than rebase_merge+never are named on merge, with the command"
+fixture mergeable success
+out=$(run --json)
+check "still merge" "merge" "$(jq -r .next.action <<<"$out")"
+says  "note names the setting" "merge_method=merge and squash_option=default_on" "$(jq -r .next.note <<<"$out")"
+says  "note carries the fix" "glab api --hostname gitlab.example.com -X PUT projects/group%2Fsub%2Fproject -f merge_method=rebase_merge -f squash_option=never" "$(jq -r .next.note <<<"$out")"
+echo '{"merge_method": "rebase_merge", "squash_option": "never"}' > "$FX/project.json"
+out=$(run --json)
+check "still merge" "merge" "$(jq -r .next.action <<<"$out")"
+check "no setting note" "0" "$(jq -r .next.note <<<"$out" | grep -c "merge_method=")"
+echo '{"merge_method": "rebase_merge"}' > "$FX/project.json"
+says  "a missing squash_option is named unset" "squash_option=unset" "$(run --json | jq -r .next.note)"
+
 echo "case 15: a GitHub owner/repo is still GitHub"
 : > "$WORK/gh.log"; : > "$WORK/glab.log"
 PATH="$STUB:$PATH" "$SCRIPTS/pr-status.sh" -R owner/repo 1 --json >/dev/null 2>&1

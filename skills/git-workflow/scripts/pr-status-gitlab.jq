@@ -155,7 +155,13 @@ def running:  . as $s | ["created","pending","running","waiting_for_resource","p
          {action:"merge", why:"pipeline, threads and conflicts are clear and GitLab reports mergeable",
           method:$method, cmd:$merge_cmd,
           note:("pr-merge.sh does not merge GitLab merge requests; run cmd, which merges without squashing"
-                + (if ($s.approved_by | length) == 0 then ". Nobody has approved this merge request: GitLab does not require it here, the review rule of this skill does" else "" end))}
+                + (if ($s.approved_by | length) == 0 then ". Nobody has approved this merge request: GitLab does not require it here, the review rule of this skill does" else "" end)
+                # The project setting, not a flag on one merge, decides whether a
+                # branch behind the target merges unrebased and whether squash
+                # stays selectable: name it on every merge until it is changed.
+                + (if $method != "rebase_merge" or $s.squash_option != "never" then
+                     ". The project merges with merge_method=\($method) and squash_option=\(if $s.squash_option == "" then "unset" else $s.squash_option end); a rebased branch landed with a merge commit and never squashed needs merge_method=rebase_merge and squash_option=never: glab api --hostname \($s.repo | split("/")[0]) -X PUT projects/\($s.repo | split("/")[1:] | join("/") | @uri) -f merge_method=rebase_merge -f squash_option=never"
+                   else "" end))}
       end
     else
          {action:"blocked", why:"detailed_merge_status: \($dms) — a gate this script does not resolve; read the merge request: \($mr.web_url // "")"}
