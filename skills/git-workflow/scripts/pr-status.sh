@@ -32,6 +32,13 @@
 #   pr-status.sh                      # PR for the current branch
 #   pr-status.sh 123                  # PR number in the current repo
 #   pr-status.sh -R owner/repo 123
+#   pr-status.sh owner/repo#123       # the forms gh pr merge takes; each one
+#   pr-status.sh https://github.com/owner/repo/pull/123[/files]
+#                                     # names the repository too. With -R as
+#                                     # well, both must name the same one,
+#                                     # else exit 2; any other non-number
+#                                     # exits 2 and lists these forms
+#   pr-status.sh https://gitlab.example.com/group/project/-/merge_requests/7
 #   pr-status.sh -R gitlab.example.com/group/project 7
 #                                     # a GitLab merge request (iid), read
 #                                     # with glab; NEXT and --watch work the
@@ -299,6 +306,36 @@ if [ "$THREADS" = "1" ]; then
   [ "$WATCH" = "0" ] || die "--threads lists the threads once; it does not combine with --watch"
   [ "$JSON" = "0" ] || die "--threads prints text only; it does not combine with --json"
 fi
+
+# The pull request may be named the way gh pr merge takes it, or by the URL a
+# browser shows: owner/repo#N, https://github.com/owner/repo/pull/N[/…], or
+# https://host/group/project/-/merge_requests/N[/…] for GitLab. Each names the
+# repository as well. Anything else that is not a number is refused here:
+# passed on, it reached GraphQL as the PR number and died as "Variable $pr of
+# type Int! was provided invalid value", naming owner/repo#owner/repo#N.
+PR_FORMS="a number, owner/repo#N, https://github.com/owner/repo/pull/N or https://<host>/<group>/<project>/-/merge_requests/N"
+case "$PR" in
+  ''|*[!0-9]*)
+    ref="$PR"; ref_repo=""
+    url="${ref%%[?#]*}"; url="${url%/}"
+    if [[ "$ref" =~ ^([A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+)#([0-9]+)$ ]]; then
+      ref_repo="${BASH_REMATCH[1]}"; PR="${BASH_REMATCH[2]}"
+    elif [[ "$url" =~ ^https?://github\.com/([A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+)/pull/([0-9]+)(/.*)?$ ]]; then
+      ref_repo="${BASH_REMATCH[1]}"; PR="${BASH_REMATCH[2]}"
+    elif [[ "$url" =~ ^https?://([A-Za-z0-9.-]+\.[A-Za-z0-9.-]+(:[0-9]+)?/[^/?#]+(/[^/?#]+)+)/-/merge_requests/([0-9]+)(/.*)?$ ]]; then
+      ref_repo="${BASH_REMATCH[1]}"; PR="${BASH_REMATCH[4]}"
+    elif [ -n "$ref" ]; then
+      die "\"$ref\" is not a pull request reference; pass $PR_FORMS"
+    fi
+    if [ -n "$ref_repo" ]; then
+      lower() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
+      if [ -n "$REPO" ] && [ "$(lower "$REPO")" != "$(lower "$ref_repo")" ]; then
+        die "-R names $REPO, but $ref names $ref_repo; pass one of them"
+      fi
+      [ -n "$REPO" ] || REPO="$ref_repo"
+    fi ;;
+  *) ;;
+esac
 
 # A GitLab merge request is named host/group[/subgroup…]/project: three or
 # more segments, the first one a host name (#331). Everything else is GitHub.
