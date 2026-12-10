@@ -37,7 +37,7 @@ classic branch protection, whose review gates like `require_last_push_approval`
 are invisible to the rules endpoint; the same gate set in a *ruleset* is a
 parameter of the `pull_request` rule and needs no admin token), and the output
 ends in a computed `NEXT:` — rebase, fix-ci,
-triage-ci, rerun-ci (every red job never got a runner), resolve-threads, address-comments, request-review, wait, stuck-queue-entry (a merge-queue entry that hangs in `AWAITING_CHECKS` after its queue runs finished green), or merge (with the method
+triage-ci, rerun-ci (every red job never got a runner), resolve-threads, address-comments, request-review, wait, await-capacity (a required check, or every unfinished merge-queue run, queued with no runner), stuck-queue-entry (a merge-queue entry that hangs in `AWAITING_CHECKS` after its queue runs finished green), or merge (with the method
 this repo actually allows and a warning when a merge queue is active). The
 JSON form carries each unresolved thread's `threadId` *and* `commentId`, which
 is everything needed to reply and resolve without another query.
@@ -3364,7 +3364,11 @@ has picked anything up. `pr-status.sh` keeps them apart — the checks line show
 `N pending (X running, Y queued)` — and answers `await-capacity` instead of
 `wait` when a *required* check is queued while nothing at all is running. That
 is the precondition for the paragraph above: enqueueing in that state is what
-gets the entry dropped.
+gets the entry dropped. It answers `await-capacity` for an entry already in
+the queue as well, when every unfinished `merge_group` run of its queue commit
+has been `queued` for at least `--stuck-after` minutes and none has started;
+that reason gives no ETA and points to `merge-gate-watcher.md`, "A queue entry
+also drops when its jobs never start".
 
 The concurrency limit itself is not readable. `GET /orgs/{org}/actions/hosted-runners/limits`
 answers `404 "GitHub hosted runners are not supported for this organization"`
@@ -3533,7 +3537,10 @@ recovery, and `pr-status.sh` names it `stuck-queue-entry`. A required context
 with neither a check run from its app nor a commit status means a producer
 never reported — fix that producer and do not re-enqueue. See
 `merge-gate-watcher.md`, "An entry stuck in AWAITING_CHECKS after its queue
-runs finished green".
+runs finished green". The other exception is an entry whose queue runs are all
+still `queued` past `--stuck-after`: `pr-status.sh` answers `await-capacity`
+(runner starvation, no ETA, no command), which `pr-merge.sh --wait` still
+waits on.
 
 **`--delete-branch` is rejected while a merge queue is enabled.** `gh pr merge`
 fails outright with:

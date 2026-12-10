@@ -1084,6 +1084,38 @@
                     + " cause not determined (references/merge-gate-watcher.md, stuck in AWAITING_CHECKS)"),
                cmd:("gh api graphql -f id=\($prid) -f query='mutation($id:ID!){dequeuePullRequest(input:{id:$id}){clientMutationId}}'"
                     + " && gh api graphql -f id=\($prid) -f query='mutation($id:ID!){enqueuePullRequest(input:{pullRequestId:$id}){mergeQueueEntry{state}}}'")})
+         # Second exception: runner starvation. Every unfinished merge_group run
+         # of the queue commit is still "queued" (none in_progress or in any
+         # other state), and the youngest of them was created at least
+         # --stuck-after minutes ago, so no runner has picked any of them up
+         # (lufox-digital/jira-skill#358, 2026-12-10: the entry sat in
+         # AWAITING_CHECKS for hours behind queued runs while the ladder quoted
+         # "~25 min to go"). GitHub's ETA assumes the runs execute, so it is
+         # not given.
+         # The queue drops such an entry after check_response_timeout_minutes
+         # without a failed check. No cmd: a re-enqueue restarts the runs and
+         # adds load to the pool that is already full. A waiting action, so
+         # --watch, pr-merge.sh --wait and pr-sweep.sh keep waiting on it.
+         elif ($s.queue_entry != null and $s.queue_entry.state == "AWAITING_CHECKS"
+               and ($s.queue_entry.runs | type) == "object"
+               and $s.queue_entry.runs.fetched == true
+               and $s.queue_entry.runs.total > 0
+               and $s.queue_entry.runs.queued == $s.queue_entry.runs.unfinished
+               # null when no run is queued: keeps 0 == 0 (nothing unfinished)
+               # from reading as starvation.
+               and $s.queue_entry.runs.last_queued_at != null
+               and (((now - ($s.queue_entry.runs.last_queued_at | fromdateiso8601)) / 60) | floor) >= $stuck_after) then
+           ((((now - ($s.queue_entry.runs.last_queued_at | fromdateiso8601)) / 60) | floor) as $starved
+            | {action:"await-capacity",
+               why:("in the merge queue (AWAITING_CHECKS) since \($s.queue_entry.enqueued_at // "unknown"),"
+                    + " but \($s.queue_entry.runs.queued) merge_group run(s) on queue commit"
+                    + " \(($s.queue_entry.head_oid // "")[0:8]) (\($s.queue_entry.runs.queued_names | join(", ")))"
+                    + " have been queued for \($starved) min and none has started, so no runner picked them up."
+                    + " This is runner starvation, not a defect of the PR: the queue can drop the entry"
+                    + " when its check_response_timeout_minutes passes, without a failed check"
+                    + " (references/merge-gate-watcher.md, A queue entry also drops when its jobs never start)."
+                    + " Do not re-enqueue, which restarts the runs. To measure runner capacity, use"
+                    + " collect-runner-capacity.py from the github-project skill")})
          elif ($s.queue_entry != null) then
            {action:"wait",
             why:("already in the merge queue at position \($s.queue_entry.position)"

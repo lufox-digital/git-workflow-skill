@@ -44,7 +44,10 @@
 #   pr-status.sh --stuck-after 30     # minutes a merge-queue entry may sit in
 #                                     # AWAITING_CHECKS after its last queue run
 #                                     # completed green before NEXT names
-#                                     # stuck-queue-entry (default 15, or
+#                                     # stuck-queue-entry, or with its queue
+#                                     # runs still queued and none started
+#                                     # before NEXT names await-capacity
+#                                     # (default 15, or
 #                                     # PR_STATUS_STUCK_AFTER_MINUTES)
 #   pr-status.sh --threads            # list every UNRESOLVED review thread
 #                                     # (GitHub only): thread id, path:line,
@@ -901,7 +904,7 @@ render() {
      else empty end),
     "  merge       : methods=[\(.merge_methods|join(","))] auto=\(.auto_merge_allowed) queue=\(.queue_active)",
     (if .queue_entry then
-       "  in queue    : position \(.queue_entry.position), \(.queue_entry.state)\(if (.queue_entry.eta != null) then ", ~\(((.queue_entry.eta) / 60) | floor) min" else "" end)"
+       "  in queue    : position \(.queue_entry.position), \(.queue_entry.state)\(if (.queue_entry.eta != null and .next.action != "await-capacity") then ", ~\(((.queue_entry.eta) / 60) | floor) min" else "" end)"
      else empty end),
     "",
     "NEXT: \(.next.action) — \(.next.why)",
@@ -1224,6 +1227,14 @@ snapshot() {
   # `wait` -- it understates rather than invents. Paginated, and `fetched`
   # only when the rows cover `total_count`: an unfinished or red run on an
   # unread page must not let the ladder advise a re-enqueue.
+  #
+  # The same rows tell runner starvation apart (jira-skill#358, 2026-12-10:
+  # queue runs sat "queued" while the organisation's runners were busy
+  # elsewhere, and the ladder quoted GitHub's ETA). `queued` counts
+  # the runs in status "queued" only, so `queued == unfinished` means no
+  # unfinished run is in_progress or in any other state; `last_queued_at` is
+  # the creation time of the YOUNGEST queued run, so "queued for M min" holds
+  # for every one of them.
   local qruns='null' q_oid q_age rq
   if [[ "$(jq -r '.data.repository.pullRequest.mergeQueueEntry.state // ""' <<<"$g")" == "AWAITING_CHECKS" ]]; then
     q_oid=$(jq -r '.data.repository.pullRequest.mergeQueueEntry.headCommit.oid // ""' <<<"$g")
@@ -1236,6 +1247,9 @@ snapshot() {
                             | {fetched: (($w | length) >= $tc),
                                total: ($w | length),
                                unfinished: ([$w[] | select(.status != "completed")] | length),
+                               queued: ([$w[] | select(.status == "queued")] | length),
+                               queued_names: ([$w[] | select(.status == "queued") | .name]),
+                               last_queued_at: ([$w[] | select(.status == "queued") | .created_at] | max),
                                not_green: ([$w[] | select(.status == "completed")
                                             | select(.conclusion as $c | ["success", "skipped", "neutral"] | index($c) | not)
                                             | "\(.name)=\(.conclusion)"]),
