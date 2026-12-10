@@ -498,6 +498,10 @@ collect_raw() {
         mergeQueueEntry{ state position estimatedTimeToMerge enqueuedAt headCommit{ oid } }
         author{login __typename}
         baseRefName headRefName headRefOid isCrossRepository
+        # The newest commit on the base branch: a failing run that started
+        # before it tested the PR against an older base; see
+        # failing_before_base in pr-status-evaluate.jq.
+        baseRef{ target{ ... on Commit{ oid committedDate } } }
         # When the body was last written, against committedDate of the head
         # below: see body_freshness. lastEditedAt is null for a body nobody
         # edited, and createdAt is then when it was written.

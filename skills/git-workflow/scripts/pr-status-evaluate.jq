@@ -586,7 +586,24 @@
           pending_required: ($pending_required|map(.name)),
           queued_required: ($queued_required|map(.name)),
           queued_minutes: $queued_minutes,
-          failing_urls: ($failing|map(.url))
+          failing_urls: ($failing|map(.url)),
+          # Failing rows whose run started before the newest commit on the
+          # base branch. A pull_request run checks out the merge ref of the
+          # moment it was created, PR plus the base of that moment, and a
+          # `gh run rerun` reuses that ref: a failure the base has fixed since
+          # comes back unchanged (lufox-digital/typo3-demo#599, composer audit
+          # red, fixed on main by #600, the rerun stayed red). Empty when the
+          # base tip is unreadable. A base fast-forwarded to older commits
+          # keeps their old committedDate, so this can miss a move; it does
+          # not report one that did not happen.
+          failing_before_base: (($p.baseRef.target.committedDate // null) as $bt
+                                | if $bt == null then []
+                                  else [$failing[] | select(.state != "NOSTART"
+                                          and (.started // null) != null and .started < $bt) | .name]
+                                  end),
+          base_tip: (($p.baseRef.target // null)
+                     | if . == null or .oid == null then null
+                       else {oid: .oid[0:8], committed: .committedDate} end)
         },
         required_contexts: $required,
         rules_fetched: ($ok == 1),
@@ -949,6 +966,15 @@
              | .parameters.code_scanning_tools[]?.tool // ""
              | select(test("codeql"; "i"))] | length) > 0
        and ([$checks[] | .name // "" | select(test("^(CodeQL$|Analyze \\()"))] | length) == 0) as $codeql_fork_gap
+    # Appended to fix-ci and triage-ci when a failing run predates the base
+    # tip: a rerun would test the old merge ref again, a rebase tests the
+    # current base. See failing_before_base.
+    | (if ($s.checks.failing_before_base|length) > 0
+       then "; \($s.checks.failing_before_base|join(", ")) ran before the newest commit on \($s.base) (\($s.checks.base_tip.oid), \($s.checks.base_tip.committed)): a rerun tests the old merge ref again, rebase onto \($s.base) and push to test the current base"
+       else "" end) as $base_moved_why
+    | (if ($s.checks.failing_before_base|length) > 0
+       then {cmd:"git fetch origin \($s.base):refs/remotes/origin/\($s.base) && git rebase origin/\($s.base) && git push --force-with-lease"}
+       else {} end) as $base_moved_cmd
     | .next =
         (if $s.state != "OPEN" then
            {action:"none", why:"PR is \($s.state)"}
@@ -975,8 +1001,8 @@
          # fix-ci and triage-ci name only failures somebody can fix; the
          # not-started rows next to them are named after the ladder.
          elif ($s.checks.failing_required_other|length) > 0 then
-           {action:"fix-ci", why:"required check(s) failing: \($s.checks.failing_required_other|join(", "))",
-            urls:$s.checks.failing_urls}
+           {action:"fix-ci", why:"required check(s) failing: \($s.checks.failing_required_other|join(", "))\($base_moved_why)",
+            urls:$s.checks.failing_urls} + $base_moved_cmd
          # Only once every required check has concluded. While one is still
          # running, a red non-required check is information: it cannot be what
          # keeps the gate shut yet, and returning an action here ends a --watch
@@ -985,8 +1011,9 @@
            {action:"triage-ci", why:("non-required check(s) failing: \($s.checks.failing_other|join(", ")) — not merge-blocking on their own"
                                      + (if ($s.checks.failing_required|length) > 0
                                         then "; required not-started row(s) keep the gate shut"
-                                        else ", but UNSTABLE keeps the gate shut" end)),
-            urls:$s.checks.failing_urls}
+                                        else ", but UNSTABLE keeps the gate shut" end)
+                                     + $base_moved_why),
+            urls:$s.checks.failing_urls} + $base_moved_cmd
          elif $s.unresolved_threads > 0 then
            {action:"resolve-threads", why:"\($s.unresolved_threads) unresolved review thread(s)",
             threads:$s.threads}
