@@ -1715,6 +1715,17 @@ def main():
     if not command:
         return
 
+    # hooks.json starts this script with `uv run --directory` at the plugin
+    # root, so that uv cannot pick up a .venv from the project. That moves the
+    # working directory; relative paths in the command (--body-file, git -C)
+    # mean the session's directory, which the payload names.
+    session_dir = data.get("cwd") if isinstance(data, dict) else None
+    if isinstance(session_dir, str) and os.path.isdir(session_dir):
+        try:
+            os.chdir(session_dir)
+        except OSError:
+            pass
+
     # Gates that refuse the call outright. Checked before the advisory
     # warnings because a denied command never runs, so warning about its
     # style would be noise.

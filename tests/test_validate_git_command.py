@@ -360,6 +360,43 @@ def untracked_outside_named_subdir_case() -> bool:
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+def relative_body_file_case() -> bool:
+    """A relative --body-file is read from the session's directory.
+
+    hooks.json starts the hook with `uv run --directory` at the plugin root,
+    so the process starts there, not where the command will run. The payload's
+    cwd names the session's directory; without it the hook looks for body.md
+    in the plugin, finds nothing and lets a hard-wrapped body through.
+    """
+    tmp = tempfile.mkdtemp()
+    try:
+        with open(os.path.join(tmp, "body.md"), "w") as fh:
+            fh.write(WRAPPED)
+        payload = json.dumps(
+            {
+                "tool_name": "Bash",
+                "tool_input": {"command": "gh pr create --title x --body-file body.md"},
+                "cwd": tmp,
+            }
+        )
+        proc = subprocess.run(
+            [sys.executable, HOOK],
+            input=payload,
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+            cwd=os.path.dirname(os.path.dirname(HOOK)),
+        )
+        out = proc.stdout.strip()
+        if not out.startswith("{"):
+            return False
+        specific = json.loads(out).get("hookSpecificOutput", {})
+        return specific.get("permissionDecision") == "deny"
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 COMMANDS_DIR = os.path.join(
     os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "commands"
 )
@@ -425,6 +462,7 @@ def main() -> int:
             "untracked outside the named subdir counts",
             untracked_outside_named_subdir_case,
         ),
+        ("relative --body-file uses the payload cwd", relative_body_file_case),
     ]:
         ok = case()
         fails += 0 if ok else 1
