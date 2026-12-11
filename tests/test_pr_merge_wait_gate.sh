@@ -258,18 +258,41 @@ check "exit code" "1" "$rc"
 check "no sleep" "" "$(sleeps)"
 check "one gate read" "1" "$(gate_reads)"
 
-# The attestation is posted for the head the call started on, on the first
-# read only — never minted mid-wait.
-echo "case 13: --self-reviewed --wait, review in flight turns into request-review — exit 1, no attestation"
+# The attestation is posted for the head the call started on: on the first
+# read, or mid-wait when request-review appears on that same head — never
+# minted mid-wait for a head the operator may not have seen.
+# Reproduction of lufox-digital/security-audit-skill#214: a Copilot review
+# requested and not delivered (await-review), then Copilot out of quota
+# (request-review, bot-review-unsatisfiable) on the same head.
+echo "case 13: --self-reviewed --wait, review in flight turns into request-review on the same head — attests once, merges"
+reset
+st status.1.json await-review "$RWHY"
+st status.2.json request-review "no review on the head"
+sed -i 's/"method": "--merge"/"method": "--merge", "reason": "bot-review-unsatisfiable"/; s/"author": "me"/"author": "me", "viewer_is_author": true/' "$STUB_DIR/status.2.json"
+st status.json merge clean false null OPEN '"head": "feature/x", "base": "main", "self_review_on_head": true'
+pr graphql.json MERGED false
+out=$(run --wait --self-reviewed); rc=$?
+err=$(cat "$STUB_DIR/err")
+check "exit code" "0" "$rc"
+says  "reports merged" "745 merged (--merge)" "$out"
+check "attestation posted once" "1" "$(grep -c '^pr comment$' "$STUB_DIR/calls.log")"
+check "merged once" "1" "$(merges)"
+check "three gate reads" "3" "$(gate_reads)"
+says  "announces the mid-wait attestation" "the head this call started on — attesting the self-review" "$err"
+says  "announces the posting" "posted Self-review attestation for 499b3ea8dead" "$err"
+says_not "no re-run advice" "Run the same command again" "$err"
+
+echo "case 13b: --self-reviewed --wait, request-review appears on a DIFFERENT head — exit 1, no attestation, re-run advice"
 reset
 st status.1.json await-review "$RWHY"
 st status.json request-review "no review on the head"
-sed -i 's/"method": "--merge"/"method": "--merge", "reason": "bot-review-unsatisfiable"/; s/"author": "me"/"author": "me", "viewer_is_author": true/' "$STUB_DIR/status.json"
+sed -i 's/"method": "--merge"/"method": "--merge", "reason": "bot-review-unsatisfiable"/; s/"author": "me"/"author": "me", "viewer_is_author": true/; s/"headOid": "499b3ea8deadbeef"/"headOid": "77aa00ffbeefcafe"/' "$STUB_DIR/status.json"
 out=$(run --wait --self-reviewed); rc=$?
+err=$(cat "$STUB_DIR/err")
 check "exit code" "1" "$rc"
-says  "names the step" "not merging o/r#745 — request-review" "$(cat "$STUB_DIR/err")"
+says  "names the step" "not merging o/r#745 — request-review" "$err"
 check "no comment, no user lookup" "" "$(calls)"
-says  "says to run the same command again" "Run the same command again to post it for 499b3ea8dead and merge." "$(cat "$STUB_DIR/err")"
+says  "says to run the same command again" "--self-reviewed posted no attestation: request-review appeared while waiting on another head than the one this call started on, and the attestation is posted only for that start head. Run the same command again to post it for 77aa00ffbeef and merge." "$err"
 
 echo "case 14: --self-reviewed --wait, request-review the author may not satisfy appears while waiting — no re-run advice"
 reset

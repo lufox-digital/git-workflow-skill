@@ -255,7 +255,15 @@ read_status
 # asks again. Everything else about the gate stays exactly as strict: any
 # other refusal, a non-author caller, or a live review path leaves the flag
 # without effect.
-if [ "$SELF_REVIEWED" = "1" ] && [ "$ACTION" = "request-review" ]; then
+# The head the call started on: the head the operator saw when they decided to
+# attest. A Self-review attestation is posted for this head only, on the first
+# read or mid-wait (see the --wait loop below).
+START_HEAD=$(printf '%s' "$STATUS" | jq -r '.headOid // ""')
+
+# self_review_attest: post the attestation for the head of the last read and
+# read the gate again. Refuses (exit 2) a reason, author or caller the flag
+# does not cover.
+self_review_attest() {
   SR_FIELDS=$(printf '%s' "$STATUS" | jq -er '
     [ (.next.reason // "-"),
       ((.self_review_on_head // false)|tostring),
@@ -310,6 +318,10 @@ EOF
     printf 'pr-merge: posted Self-review attestation for %s on %s#%s\n' "${SR_HEAD:0:12}" "$REPO" "$PR" >&2
   fi
   read_status
+}
+
+if [ "$SELF_REVIEWED" = "1" ] && [ "$ACTION" = "request-review" ]; then
+  self_review_attest
 fi
 
 OWNER="${REPO%%/*}"; NAME="${REPO##*/}"
@@ -433,10 +445,13 @@ EOF
 # Only the waiting steps are waited out. merge goes on to the merge below; an
 # entry that is already queued goes to wait_in_queue and is not enqueued again
 # (that would restart its checks); any other step is the caller's, and ends
-# the call with exit 1 as without --wait. That includes request-review: the
-# Self-review attestation of --self-reviewed is posted for the head the call
-# started on, and only on the first read, never minted mid-wait for a head the
-# operator may not have seen.
+# the call with exit 1 as without --wait. That includes request-review, with
+# one exception: under --self-reviewed, a request-review that appears while
+# waiting is attested as on the first read (once per call) when its reason is
+# one the flag accepts, the caller is the PR's human author, and the head is
+# still the head the call started on (START_HEAD). An attestation is never
+# minted mid-wait for a head the operator may not have seen: on a new head the
+# call ends with exit 1 and says to run the same command again.
 #
 # A dry run waits for nothing: it reports what the gate answers now.
 #
@@ -454,7 +469,7 @@ EOF
 # the head as in-progress and the wait holds. When CodeRabbit refuses the
 # request again without moving the reset, the call ends (exit 1): posting again
 # at the same reset would only be refused again.
-GATE_WAITED=0
+GATE_WAITED=0; SR_MID=0
 CR_STATE=""; CR_RETRY_AT=""; CR_TARGET=""; CR_HEAD=""
 CR_POSTED=""; CR_DRAFT_SAID=""; CR_WAIT_SAID=""; CR_LAG_SAID=""
 CR_OPEN=0; CR_ANSWERED=0
@@ -617,6 +632,18 @@ cr_request() {
 CR_STEP=$WAIT_INTERVAL
 [ "$CR_STEP" -ge 120 ] || CR_STEP=120
 
+# self_review_due [same|other]: the last read is a request-review that
+# --self-reviewed would attest — a reason it accepts, a caller who is the PR's
+# human author — on the head the call started on (same) or on another head
+# (other). Read from the gate JSON, so no gh call is made for the rest.
+self_review_due() {
+  [ "$SELF_REVIEWED" = "1" ] && [ "$ACTION" = "request-review" ] && [ -n "$START_HEAD" ] || return 1
+  printf '%s' "$STATUS" | jq -e --arg start "$START_HEAD" --arg want "$1" '
+    ((.next.reason // "") | IN("review-required", "bot-review-unsatisfiable"))
+    and (.viewer_is_author == true) and ((.author_is_bot // false) | not)
+    and (((.headOid // "") == $start) == ($want == "same"))' >/dev/null 2>&1
+}
+
 cr_read; cr_draft_note
 if [ "$WAIT" = "1" ] && [ "$DRY" != "1" ] && gate_waitable && [ "$INQUEUE" != "true" ]; then
   start_wait
@@ -674,6 +701,12 @@ if [ "$WAIT" = "1" ] && [ "$DRY" != "1" ] && gate_waitable && [ "$INQUEUE" != "t
     WAITED=$((WAITED + step))
     GATE_WAITED=1
     if read_status soft; then gate_ok=1; cr_read; cr_draft_note; else gate_ok=0; fi
+    if [ "$gate_ok" = "1" ] && [ "$SR_MID" = "0" ] && self_review_due same; then
+      SR_MID=1
+      printf 'pr-merge: request-review appeared while waiting on %s, the head this call started on — attesting the self-review\n' \
+        "${START_HEAD:0:12}" >&2
+      self_review_attest; cr_read; cr_draft_note
+    fi
   done
   if [ "$gate_ok" = "0" ]; then
     printf 'pr-merge: %s#%s: the wait ran out and the last read of the gate failed; read it before reporting anything:\n    pr-status.sh -R %s %s\n' \
@@ -700,17 +733,13 @@ if [ "$ACTION" != "merge" ]; then
   fi
   printf 'pr-merge: not merging %s#%s — %s: %s\n' "$REPO" "$PR" "$ACTION" "$WHY" >&2
   # The advice in WHY says to use --self-reviewed, which reads as if the flag
-  # were missing. Under --wait it posts only on the first read (see above), so
-  # a request-review that appeared while waiting needs the same command again.
-  # Only where a re-run can attest: a reason --self-reviewed accepts, and a
-  # caller who is the PR's human author (the checks above refuse the rest).
-  if [[ "$WAIT" = "1" && "$SELF_REVIEWED" = "1" && "$GATE_WAITED" = "1" \
-        && "$ACTION" = "request-review" ]] \
-     && printf '%s' "$STATUS" | jq -e '
-          ((.next.reason // "") | IN("review-required", "bot-review-unsatisfiable"))
-          and (.viewer_is_author == true) and ((.author_is_bot // false) | not)' \
-          >/dev/null 2>&1; then
-    printf 'pr-merge: --self-reviewed posted no attestation: request-review appeared while waiting, and the attestation is posted only on the first read of the gate. Run the same command again to post it for %s and merge.\n' \
+  # were missing. Under --wait it attests mid-wait only on the head the call
+  # started on (see above), so a request-review that appeared on a new head
+  # needs the same command again. Only where a re-run can attest: a reason
+  # --self-reviewed accepts, and a caller who is the PR's human author (the
+  # checks above refuse the rest).
+  if [[ "$WAIT" = "1" && "$GATE_WAITED" = "1" ]] && self_review_due other; then
+    printf 'pr-merge: --self-reviewed posted no attestation: request-review appeared while waiting on another head than the one this call started on, and the attestation is posted only for that start head. Run the same command again to post it for %s and merge.\n' \
       "$(printf '%s' "$STATUS" | jq -r '(.headOid // "") | .[0:12]' 2>/dev/null)" >&2
   fi
   exit 1
