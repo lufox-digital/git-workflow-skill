@@ -4410,27 +4410,113 @@ own commit.
 
 The GitHub scripts above do not apply. PRs are handled with the `fj` CLI
 (forgejo-cli); repository settings with the REST API (`/api/v1`) and an admin
-token.
+token. Source paths below refer to Forgejo v15.0.10, forgejo-cli v0.7.0 and
+Gitea v1.26.4.
 
 ### The merge button does not carry your signature
 
-Forgejo's merge button and `fj pr merge` (any `--method`) create the merge
-commit on the server. It is unsigned unless the instance configures
-`[repository.signing]`, and even then it carries the server's key, not the
-author's. To keep every commit signed by the person merging, merge locally and
-push:
+Forgejo's merge button and `fj pr merge` create new commits on the server for
+the methods `merge`, `rebase-merge` and `squash`; `rebase` rewrites the PR's
+commits there unless they already sit on top of the base branch. Those commits
+are unsigned unless the instance configures `[repository.signing]`, and even
+then they carry the server's key, not the author's.
+
+Two methods create no commit. `fast-forward-only` moves the base branch to the
+PR head (`git merge --ff-only` in `services/pull/merge_ff_only.go`): the PR's
+commits keep their own signatures, there is no merge commit, and it works only
+when the PR head already contains the base branch. `fj pr merge --method
+fast-forward-only` needs fj v0.7.0 or later (v0.6.0 has no such method).
+`manually-merged` (`fj pr merge --method manual`) only marks the PR as merged.
+
+To keep every commit signed by the person merging, the merge commit included,
+merge locally and push. A push skips the checks the merge button runs, so the
+gate below comes first.
+
+#### Gate: head SHA, CI status and reviews
+
+`fj pr status <n>` prints the state, mergeability and commit statuses, but
+neither the head SHA nor the reviews. Read all three from the API and stop
+unless each command succeeds:
 
 ```bash
-git switch main && git pull --ff-only && git merge --no-ff -S <branch>
-git log --show-signature -1
-git push origin main
+api="$FORGEJO_URL/api/v1/repos/<owner>/<repo>"
+auth="Authorization: token $FORGEJO_TOKEN"
+n=<n>
+sha=$(curl -fsS -H "$auth" "$api/pulls/$n" \
+  | jq -er 'select(.state == "open" and (.merged | not)) | .head.sha')
+curl -fsS -H "$auth" "$api/commits/$sha/status" | jq -e '.state == "success"'
+curl -fsS -H "$auth" "$api/pulls/$n/reviews?limit=50" | jq -e --arg sha "$sha" '
+  [.[] | select((.dismissed | not) and (.state == "APPROVED" or .state == "REQUEST_CHANGES"))]
+  | group_by(.user.id) | map(max_by(.id))
+  | all(.state == "APPROVED") and any(.commit_id == $sha)'
 ```
 
-Forgejo marks the PR as merged after that push only when the repository has
-**"Autodetect manual merge"** (`autodetect_manual_merge`) enabled. The check runs
-asynchronously, so a PR can still read *Open* right after the push; read it
-again. If it stays open, the setting is off: report that instead of closing the
-PR by hand, which would record it as closed, not merged.
+- The status check refuses an empty `state`: Forgejo returns one when no
+  status was reported for that SHA. If the repository has no CI at all, tell
+  the user instead of reading the empty state as green.
+- The combined `state` is computed over one page of statuses, and the reviews
+  call reads one page. When the `X-Total-Count` header is larger than the page,
+  read the further pages (`&page=2`, ...).
+- The review filter takes each reviewer's latest approval or change request:
+  none may request changes, and at least one approval must be on the head SHA.
+  If the branch rule requires more approvals, count them as well.
+
+#### Merge the exact head in a throwaway worktree
+
+```bash
+git fetch origin main
+wt=../merge-pr-$n
+git worktree add --detach "$wt" origin/main
+git -C "$wt" fetch origin "pull/$n/head"
+test "$(git -C "$wt" rev-parse FETCH_HEAD)" = "$sha" \
+  || { echo "PR head moved: run the gate again"; exit 1; }
+git -C "$wt" merge --no-ff -S --signoff FETCH_HEAD
+git -C "$wt" log --show-signature -1
+git -C "$wt" push origin HEAD:main
+git worktree remove "$wt"
+```
+
+- `refs/pull/<n>/head` is the ref Forgejo keeps for every PR, fork PRs included
+  (`GetGitRefName` in `models/issues/pull.go`), so the merge takes the head the
+  gate checked, not a local branch that may be stale or missing. The head check
+  runs right after the fetch: `git pull` and every later fetch overwrite
+  `FETCH_HEAD`.
+- The detached worktree keeps the bare-repo plus per-branch-worktree layout
+  working: `git switch main` fails there with `'main' is already used by
+  worktree` (see `advanced-git.md`).
+- `--signoff` because a repository with a DCO check rejects a merge commit
+  without it.
+- A protected `main` refuses the push (`Not allowed to push to protected branch`)
+  when its rule disables pushing, or when the rule has a push allowlist and
+  the user (or the user's team) is not on it; with pushing enabled and no
+  allowlist, write access is enough. The rule's required approvals and status
+  checks are evaluated only for merges through the UI or API, never for a
+  direct push (`routers/private/hook_pre_receive.go`): the gate above is the
+  only check this merge gets.
+- If `main` moved since the fetch, the push is rejected as non-fast-forward:
+  remove the worktree and start again with the gate.
+
+#### After the push: is the PR marked as merged?
+
+Forgejo marks the PR as merged after such a push only when the repository has
+**"Autodetect manual merge"** (`autodetect_manual_merge`) enabled and the PR
+head (`refs/pull/<n>/head`) is an ancestor of the base branch
+(`getMergeCommit` in `services/pull/check.go`). The check runs from the
+pull-request check queue, not during the push, so the PR can still read *Open*
+right after it. Read it again a little later (`fj pr status <n>`, or `merged`
+in `GET .../pulls/<n>`).
+
+If it still reads *Open*:
+
+1. Check the head: `git fetch origin main && git merge-base --is-ancestor
+   "$sha" origin/main`. A merge of any other commit is never detected.
+2. Check the setting. Forgejo's API does not return it (see below): read the
+   checkbox "Enable autodetect manual merge" in the repository's pull request
+   settings, or the database. Gitea v1.26.4 returns it in
+   `GET /api/v1/repos/{owner}/{repo}`.
+3. Report what you found: "detection still pending" while head and setting are
+   both in order, "Autodetect manual merge is off" only after reading it off.
+   Never close the PR by hand: it would be recorded as closed, not merged.
 
 ### Repository merge settings live per repository
 
@@ -4443,11 +4529,15 @@ PR by hand, which would record it as closed, not merged.
   `autodetect_manual_merge`, ...) unless the body also sends
   `"has_pull_requests": true`. Sending it to a repository without the PR unit
   switches the unit on, so skip those repositories.
-- `GET /api/v1/repos/{owner}/{repo}` returns most of these fields but **not**
-  `allow_manual_merge` or `autodetect_manual_merge`. A "compare, then PATCH only
-  on difference" loop cannot see those two through the API: read them from the
-  database (`repo_unit.config` where `type = 3`, keys `AllowManualMerge` and
-  `AutodetectManualMerge`), or accept that they are sent on every run.
+- On Forgejo, `GET /api/v1/repos/{owner}/{repo}` returns most of these fields
+  but **not** `allow_manual_merge` or `autodetect_manual_merge`: the response
+  struct `Repository` in `modules/structs/repo.go` has no such fields, only the
+  PATCH body `EditRepoOption` does. A "compare, then PATCH only on difference"
+  loop cannot see those two through the API there: read them from the database
+  (`repo_unit.config` where `type = 3`, keys `AllowManualMerge` and
+  `AutodetectManualMerge`), or accept that they are sent on every run. Gitea
+  v1.26.4 returns both in the GET response (`modules/structs/repo.go`,
+  `services/convert/repository.go`), so on Gitea compare them like the others.
 - As an admin, `GET /api/v1/repos/search` also returns other users' and
   organisations' private repositories. Page with `limit` (capped by `[api]
   MAX_RESPONSE_ITEMS`, default 50) and compare the result against the
