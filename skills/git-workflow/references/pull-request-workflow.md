@@ -4435,46 +4435,79 @@ gate below comes first.
 #### Gate: head SHA, CI status and reviews
 
 `fj pr status <n>` prints the state, mergeability and commit statuses, but
-neither the head SHA nor the reviews. Read all three from the API and stop
-unless each command succeeds:
+neither the head SHA nor the reviews. Read them from the API and stop unless
+each command succeeds:
 
 ```bash
 api="$FORGEJO_URL/api/v1/repos/<owner>/<repo>"
 auth="Authorization: token $FORGEJO_TOKEN"
 n=<n>
-sha=$(curl -fsS -H "$auth" "$api/pulls/$n" \
-  | jq -er 'select(.state == "open" and (.merged | not)) | .head.sha')
-curl -fsS -H "$auth" "$api/commits/$sha/status" | jq -e '.state == "success"'
+pr=$(curl -fsS -H "$auth" "$api/pulls/$n")
+sha=$(jq -er 'select(.state == "open" and (.merged | not)) | .head.sha' <<<"$pr")
+base=$(jq -er '.base.ref' <<<"$pr")
+combined=$(curl -fsS -H "$auth" "$api/commits/$sha/status?limit=50")
+jq -e '.state == "success"' <<<"$combined"
+# Every context the branch rule requires must have reported success.
+rule=$(curl -fsS -H "$auth" "$api/branch_protections/$base")
+jq -r 'if .enable_status_check then .status_check_contexts[] else empty end' <<<"$rule" |
+  while IFS= read -r pat; do
+    jq -r '.statuses[] | "\(.status) \(.context)"' <<<"$combined" | {
+      found=
+      while read -r state ctx; do
+        [[ $ctx == $pat ]] || continue
+        found=1
+        [ "$state" = success ] || exit 1
+      done
+      [ -n "$found" ]
+    } || { echo "required check '$pat' is missing or not green"; exit 1; }
+  done || exit 1
 curl -fsS -H "$auth" "$api/pulls/$n/reviews?limit=50" | jq -e --arg sha "$sha" '
   [.[] | select((.dismissed | not) and (.state == "APPROVED" or .state == "REQUEST_CHANGES"))]
   | group_by(.user.id) | map(max_by(.id))
   | all(.state == "APPROVED") and any(.commit_id == $sha)'
 ```
 
+- `$base` is the PR's target branch. Everything below merges into and pushes
+  to that branch, never a hard-coded `main`.
 - The status check refuses an empty `state`: Forgejo returns one when no
   status was reported for that SHA. If the repository has no CI at all, tell
   the user instead of reading the empty state as green.
+- A combined `success` covers only the statuses that were reported; a required
+  check that never ran is simply absent. The loop therefore reads the branch
+  rule's `status_check_contexts`. They are glob patterns (Forgejo matches them
+  with `glob.Compile` in `services/pull/commit_status.go`), which the loop
+  approximates with a bash pattern match. Each pattern needs at least one
+  matching status, and every match must be `success`.
+- Reading the rule needs admin rights on the repository (`reqAdmin` on
+  `/branch_protections` in `routers/api/v1/api.go`). Without them, ask the
+  repository owner for the required checks instead of skipping them. A 404
+  means the branch has no rule of that name: when the rule is a pattern
+  (`release/*`), list the rules with `GET .../branch_protections` and use its
+  `rule_name`. The same rule's `required_approvals` says how many approvals to
+  count.
 - The combined `state` is computed over one page of statuses, and the reviews
   call reads one page. When the `X-Total-Count` header is larger than the page,
   read the further pages (`&page=2`, ...).
 - The review filter takes each reviewer's latest approval or change request:
   none may request changes, and at least one approval must be on the head SHA.
-  If the branch rule requires more approvals, count them as well.
 
 #### Merge the exact head in a throwaway worktree
 
 ```bash
-git fetch origin main
+git fetch origin "+refs/heads/$base:refs/remotes/origin/$base"
 wt=../merge-pr-$n
-git worktree add --detach "$wt" origin/main
+git worktree add --detach "$wt" "origin/$base"
 git -C "$wt" fetch origin "pull/$n/head"
 test "$(git -C "$wt" rev-parse FETCH_HEAD)" = "$sha" \
   || { echo "PR head moved: run the gate again"; exit 1; }
 git -C "$wt" merge --no-ff -S --signoff FETCH_HEAD
 git -C "$wt" log --show-signature -1
-git -C "$wt" push origin HEAD:main
+git -C "$wt" push origin "HEAD:refs/heads/$base"
 git worktree remove "$wt"
 ```
+
+The first fetch names its destination, so `origin/$base` exists even in a
+clone whose fetch refspec covers only one other branch.
 
 - `refs/pull/<n>/head` is the ref Forgejo keeps for every PR, fork PRs included
   (`GetGitRefName` in `models/issues/pull.go`), so the merge takes the head the
@@ -4486,14 +4519,15 @@ git worktree remove "$wt"
   worktree` (see `advanced-git.md`).
 - `--signoff` because a repository with a DCO check rejects a merge commit
   without it.
-- A protected `main` refuses the push (`Not allowed to push to protected branch`)
+- A protected base branch refuses the push (`Not allowed to push to protected branch`)
   when its rule disables pushing, or when the rule has a push allowlist and
   the user (or the user's team) is not on it; with pushing enabled and no
   allowlist, write access is enough. The rule's required approvals and status
   checks are evaluated only for merges through the UI or API, never for a
   direct push (`routers/private/hook_pre_receive.go`): the gate above is the
   only check this merge gets.
-- If `main` moved since the fetch, the push is rejected as non-fast-forward:
+- If the base branch moved since the fetch, the push is rejected as
+  non-fast-forward:
   remove the worktree and start again with the gate.
 
 #### After the push: is the PR marked as merged?
@@ -4508,8 +4542,13 @@ in `GET .../pulls/<n>`).
 
 If it still reads *Open*:
 
-1. Check the head: `git fetch origin main && git merge-base --is-ancestor
-   "$sha" origin/main`. A merge of any other commit is never detected.
+1. Read the PR's current head again (`.head.sha` from `GET .../pulls/<n>`). If
+   it is no longer `$sha`, the author pushed after the merge: the detector
+   tests the new head, which is not in `$base`, so it will not mark the PR as
+   merged. Report that the head moved. Otherwise check that the merged head is
+   in the base branch: `git fetch origin "+refs/heads/$base:refs/remotes/origin/$base"
+   && git merge-base --is-ancestor "$sha" "origin/$base"`. A merge of any other
+   commit is never detected.
 2. Check the setting. Forgejo's API does not return it (see below): read the
    checkbox "Enable autodetect manual merge" in the repository's pull request
    settings, or the database. Gitea v1.26.4 returns it in
