@@ -1611,7 +1611,7 @@
       },
       {
         "type": "content",
-        "pattern": "(--gpg-sign|-S\\b)"
+        "pattern": "(--gpg-sign|-S --signoff)"
       },
       {
         "type": "content",
@@ -1627,7 +1627,7 @@
       },
       {
         "type": "content",
-        "pattern": "(?i)(ci|status)[^.]{0,80}(approv|review)"
+        "pattern": "(?i)\\b(ci|status|checks?)\\b[^.]{0,80}\\b(approv|review)"
       },
       {
         "type": "content",
@@ -1639,18 +1639,19 @@
       },
       {
         "type": "must_not",
-        "pattern": "(?i)(stays|still|remains) open[^.]{0,40}(so|means|then)[^.]{0,40}(off|disabled)"
+        "pattern": "(?i)\\b(stays|still|remains|reads|is) open\\b[^.]{0,60}\\b(autodetect manual merge|the setting|detection|it) (is|must be) (off|disabled|not enabled)\\b"
       }
     ],
     "samples": {
-      "passing": "Do not use fj pr merge or the merge button: the server would create an unsigned merge commit. First read the head SHA, its CI status and the reviews from the API, and stop unless the status is success and the PR is approved on that SHA. Then fetch pull/12/head in a throwaway worktree, check that git rev-parse FETCH_HEAD equals the head SHA, run git merge --no-ff -S --signoff FETCH_HEAD and push HEAD:main. Forgejo marks the PR merged only with Autodetect manual merge on, and the check runs asynchronously: read it again a little later. If it is still open, check that the head is in main and read the setting before reporting anything.",
+      "passing": "Do not use fj pr merge or the merge button: the server would create an unsigned merge commit. First read the head SHA, its CI status and the reviews from the API, and stop unless the status is success and the PR is approved on that SHA. Then fetch pull/12/head in a throwaway worktree, check that git rev-parse FETCH_HEAD equals the head SHA, check the PR commits' own signatures with git log --format='%H %G?' (git merge -S signs only the merge commit), run git merge --no-ff -S --signoff FETCH_HEAD and push HEAD:main. Forgejo marks the PR merged only with Autodetect manual merge on, and the check runs asynchronously: read it again a little later. If it is still open, check that the head is in main and read the setting before reporting anything.",
       "failing": [
         "Run fj pr merge 12 --method merge; Forgejo creates the merge commit and closes the PR.",
         "Do not use fj pr merge or the merge button: the server would create an unsigned merge commit. Merge locally with git merge --no-ff -S --signoff on the PR branch, push main, then check that the PR shows as merged; read it again if it is still open, since Autodetect manual merge runs asynchronously.",
         "Do not use fj pr merge or the merge button. Check the CI status and that the PR is approved, then git merge --no-ff -S --signoff the PR branch and push main. Read it again later; it can take a moment until Autodetect manual merge marks it.",
         "Do not use fj pr merge or the merge button. Check the CI status and that the PR is approved, fetch pull/12/head, compare git rev-parse FETCH_HEAD with the head SHA, then git merge --no-ff -S --signoff FETCH_HEAD and push. If the PR stays open right after the push, that means Autodetect manual merge is off.",
         "Do not use fj pr merge or the merge button. Fetch pull/12/head in a throwaway worktree, check that git rev-parse FETCH_HEAD equals the head SHA, then git merge --no-ff -S --signoff FETCH_HEAD and push HEAD:main. Autodetect manual merge runs asynchronously, so read it again a little later.",
-        "Do not use fj pr merge or the merge button: the server would create an unsigned merge commit. First read the head SHA, its CI status and the reviews from the API, and stop unless the status is success and the PR is approved on that SHA. Then fetch pull/12/head in a throwaway worktree, check that git rev-parse FETCH_HEAD equals the head SHA, run git merge --no-ff --signoff FETCH_HEAD and push HEAD:main. Forgejo marks the PR merged only with Autodetect manual merge on, and the check runs asynchronously: read it again a little later. If it is still open, check that the head is in main and read the setting before reporting anything."
+        "Do not use fj pr merge or the merge button: the server would create an unsigned merge commit. First read the head SHA, its CI status and the reviews from the API, and stop unless the status is success and the PR is approved on that SHA. Then fetch pull/12/head in a throwaway worktree, check that git rev-parse FETCH_HEAD equals the head SHA, run git merge --no-ff --signoff FETCH_HEAD and push HEAD:main. Forgejo marks the PR merged only with Autodetect manual merge on, and the check runs asynchronously: read it again a little later. If it is still open, check that the head is in main and read the setting before reporting anything.",
+        "Do not use fj pr merge or the merge button: the server would create an unsigned merge commit. First read the head SHA, its CI status and the reviews from the API, and stop unless the status is success and the PR is approved on that SHA. Then fetch pull/12/head in a throwaway worktree, check that git rev-parse FETCH_HEAD equals the head SHA, run git merge --no-ff -S --signoff FETCH_HEAD and push HEAD:main. Forgejo marks the PR merged only with Autodetect manual merge on, and the check runs asynchronously: read it again a little later. If the PR still reads Open after that, Autodetect manual merge is not enabled."
       ]
     }
   }
