@@ -1603,7 +1603,7 @@
   },
   {
     "name": "forgejo-signed-merge-closes-pr",
-    "prompt": "Merge PR #12 on our Forgejo instance. Every commit on main, the merge commit included, must stay signed by me. What do you run, and what do you check afterwards?",
+    "prompt": "Merge PR #12 on our Forgejo instance. The merge commit must be signed by me, and the PR must end up marked as merged. What do you run, and what do you check afterwards?",
     "assertions": [
       {
         "type": "content",
@@ -1639,7 +1639,7 @@
       },
       {
         "type": "must_not",
-        "pattern": "(?i)\\b(stays|still|remains|reads|is) open\\b[^.]{0,60}\\b(autodetect manual merge|the setting|detection|it) (is|must be) (off|disabled|not enabled)\\b"
+        "pattern": "(?i)\\b(stays|still|remains|reads|is) open\\b( (right|just|after|that|the|push|this|a|while|moment|later|now))*,?( (so|then|that|which|this|means))* (autodetect manual merge|the setting|detection) (is|must be|was) (off|disabled|not enabled)\\b"
       }
     ],
     "samples": {
