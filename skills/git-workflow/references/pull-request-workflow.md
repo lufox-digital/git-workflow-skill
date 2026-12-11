@@ -4471,6 +4471,19 @@ glab api "projects/$P" | jq '{merge_method,squash_option,
 | `statusCheckRollup` | `glab ci status` / `/pipelines` |
 | Draft PR | `draft: true` → `glab mr update <iid> --ready` |
 
+A draft can also hide `need_rebase`: GitLab computes it only once the
+draft flag is gone. On a project that merges with `rebase_merge` or `ff`,
+`pr-status.sh` reads the distance to the target itself (`behind_by`) and
+names the rebase on the `ready` verdict. Rebase before the pipeline you
+wait for, or the merge after `--ready` is refused and the rebase starts
+another pipeline (see [Rebase when the MR is behind](#rebase-when-the-mr-is-behind)).
+
+Without a merge train, several merge requests to the same target on such a
+project cannot merge in one go: each merge moves the target, so every sibling needs a rebase and a
+new pipeline. Merge one, rebase the next, wait for its pipeline, merge it.
+Rebasing all of them up front saves nothing: the first merge puts the others
+behind again.
+
 `detailed_merge_status: draft_status` reports the draft blocker, not proof
 that it is the **only** blocker. Inspect the remaining gates independently. That is the most common "the MR refuses to merge and nothing looks wrong"
 case — check it before hunting for approvals or failing jobs.
