@@ -11,6 +11,7 @@ PreToolUse hook to validate git commands for best practices.
 Checks conventional commits, branch naming, and common mistakes.
 """
 
+import contextlib
 import json
 import os
 import re
@@ -1721,10 +1722,10 @@ def main():
     # mean the session's directory, which the payload names.
     session_dir = data.get("cwd") if isinstance(data, dict) else None
     if isinstance(session_dir, str) and os.path.isdir(session_dir):
-        try:
+        # A directory that vanished or is unreadable leaves the process at the
+        # plugin root: the checks that need the session's directory then skip.
+        with contextlib.suppress(OSError):
             os.chdir(session_dir)
-        except OSError:
-            pass
 
     # Gates that refuse the call outright. Checked before the advisory
     # warnings because a denied command never runs, so warning about its
