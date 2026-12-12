@@ -4452,7 +4452,9 @@ gates in order; `tests/test_forgejo_merge.sh` pins each one. What they check,
 and why:
 
 - The script merges into and pushes to the PR's target branch, never a
-  hard-coded `main`.
+  hard-coded `main`. It refuses a draft PR, which the merge button refuses
+  too, and a shallow clone: a shallow boundary can hide a PR commit from the
+  signature check.
 - `GET .../branches/{branch}` returns the rule that applies to the branch,
   resolved by the server (`GetFirstMatchProtectedBranchRule` in
   `routers/api/v1/repo/branch.go`), and needs only read access. For an
@@ -4480,7 +4482,9 @@ and why:
   and `[...]` the same way, but not `{a,b}`, and bash's `[[ == ]]` also reads
   extglob forms such as `@(a|b)` even with `extglob` off, so the script stops
   on a pattern with a brace or an extglob. Each pattern needs at least one
-  matching status, and every match must be `success`.
+  matching status, and every match must be `success`. A context holding a
+  tab or a line break stops the script, because it would split one status
+  into two records in that comparison.
 - Approvals are counted as Forgejo counts them (`GetGrantedApprovalsCount` in
   `models/issues/pull.go`): official, non-dismissed approvals. Only each
   reviewer's latest approval or change request is official. The script is
@@ -4513,10 +4517,11 @@ and why:
   aborts the merge and stops: resolving it locally would push code no reviewer
   has seen. Any other merge failure, such as a signing error, keeps git's own
   message, because updating the PR would not fix it.
-- Right before the push, the script reads the PR again and stops when it was
-  closed, merged, pushed to or retargeted during the merge. A change between
-  that read and the push itself still goes unseen; the window is one API call
-  long.
+- After the merge, the script reads the statuses and reviews again and runs
+  the same gates on them, then reads the PR and stops when it was closed,
+  merged, made a draft, pushed to or retargeted during the merge. A change
+  between these reads and the push itself still goes unseen; the window is a
+  few API calls long.
 - `--signoff` because a repository with a DCO check rejects a merge commit
   without it.
 - A protected base branch refuses the push (`Not allowed to push to protected

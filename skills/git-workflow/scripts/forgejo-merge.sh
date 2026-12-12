@@ -28,7 +28,9 @@
 #
 # Gates, in order; each one that fails prints why and exits 1 before anything
 # reaches the server:
-#   1. the PR is open; its head SHA and target branch are read once
+#   1. the PR is open and not a draft; its head SHA and target branch are
+#      read once, and the clone is not shallow (a shallow boundary can hide a
+#      PR commit from the signature check)
 #   2. the branch rule the server returns is the one for the target branch,
 #      and you may push to and merge into it (user_can_push, user_can_merge)
 #   3. the combined status on the head SHA is "success" (an empty state, i.e.
@@ -45,7 +47,8 @@
 #      G; U, a good signature from a key outside the allowed-signers file or
 #      the GPG trust database, stops too)
 #   8. the merge itself has no conflict
-#   9. right before the push, the PR is still open on the same head and base
+#   9. after the merge, gates 3 to 5 pass again on fresh reads, and the PR is
+#      still open, not a draft, on the same head and base
 #
 # Statuses and reviews are read as one page of 50; a full page stops the
 # script, because a later page could hold a failure or a change request.
@@ -136,6 +139,10 @@ fi
 pr=$(api_get "$api/pulls/$N")
 jq -e '.state == "open" and (.merged | not)' <<<"$pr" >/dev/null \
     || refuse "PR $N is not open"
+jq -e '.draft | not' <<<"$pr" >/dev/null \
+    || refuse "PR $N is a draft"
+[ "$(git rev-parse --is-shallow-repository)" = false ] \
+    || refuse "this clone is shallow: run git fetch --unshallow first"
 sha=$(jq -er '.head.sha' <<<"$pr")
 base=$(jq -er '.base.ref' <<<"$pr")
 
@@ -149,41 +156,50 @@ jq -e '.user_can_push' <<<"$branch" >/dev/null \
 jq -e '.user_can_merge' <<<"$branch" >/dev/null \
     || refuse "you may not merge into $base (merge allowlist)"
 
-# Gate 3: every reported status on the head SHA is green.
-combined=$(api_get "$api/commits/$sha/status?limit=$page")
-[ "$(jq '.statuses | length' <<<"$combined")" -lt "$page" ] \
-    || refuse "$page or more statuses: this script reads one page only"
-jq -e '.state == "success"' <<<"$combined" >/dev/null \
-    || refuse "CI on $sha is not green (state: $(jq -r '.state // "none"' <<<"$combined"))"
+# Gates 3 to 5 run twice: before the merge, and again after it, so a status
+# or review that changed while the merge ran is seen before the push.
+check_ci_and_reviews() {
+    # Gate 3: every reported status on the head SHA is green.
+    combined=$(api_get "$api/commits/$sha/status?limit=$page")
+    [ "$(jq '.statuses | length' <<<"$combined")" -lt "$page" ] \
+        || refuse "$page or more statuses: this script reads one page only"
+    # A tab or line break in a context would split one status into two records
+    # in the loop below, and could fake a required context.
+    jq -e '[.statuses[].context | select(test("[\\t\\n\\r]"))] | length == 0' <<<"$combined" >/dev/null \
+        || refuse "a status context contains a tab or line break: check the statuses by hand"
+    jq -e '.state == "success"' <<<"$combined" >/dev/null \
+        || refuse "CI on $sha is not green (state: $(jq -r '.state // "none"' <<<"$combined"))"
 
-# Gate 4: every context the rule requires reported success.
-while IFS= read -r pat; do
-    [ -n "$pat" ] || continue
-    case $pat in *'{'*|*'@('*|*'!('*|*'+('*|*'*('*|*'?('*)
-        refuse "required pattern '$pat' uses {a,b} or an extglob, which bash does not match like Forgejo: check it by hand" ;;
-    esac
-    found=
-    while IFS=$'\t' read -r state ctx; do
-        # shellcheck disable=SC2053  # $pat unquoted on purpose: glob match
-        [[ $ctx == $pat ]] || continue
-        found=1
-        [ "$state" = success ] || refuse "required check '$ctx' is $state"
-    done < <(jq -r '.statuses[] | "\(.status)\t\(.context)"' <<<"$combined")
-    [ -n "$found" ] || refuse "required check '$pat' did not report"
-done < <(jq -r 'if .enable_status_check then .status_check_contexts[]? else empty end' <<<"$branch")
+    # Gate 4: every context the rule requires reported success.
+    while IFS= read -r pat; do
+        [ -n "$pat" ] || continue
+        case $pat in *'{'*|*'@('*|*'!('*|*'+('*|*'*('*|*'?('*)
+            refuse "required pattern '$pat' uses {a,b} or an extglob, which bash does not match like Forgejo: check it by hand" ;;
+        esac
+        found=
+        while IFS=$'\t' read -r state ctx; do
+            # shellcheck disable=SC2053  # $pat unquoted on purpose: glob match
+            [[ $ctx == $pat ]] || continue
+            found=1
+            [ "$state" = success ] || refuse "required check '$ctx' is $state"
+        done < <(jq -r '.statuses[] | "\(.status)\t\(.context)"' <<<"$combined")
+        [ -n "$found" ] || refuse "required check '$pat' did not report"
+    done < <(jq -r 'if .enable_status_check then .status_check_contexts[]? else empty end' <<<"$branch")
 
-# Gate 5: enough official approvals on the head SHA, no official change request.
-need_approvals=$(jq '[.required_approvals // 0, 1] | max' <<<"$branch")
-reviews=$(api_get "$api/pulls/$N/reviews?limit=$page")
-[ "$(jq length <<<"$reviews")" -lt "$page" ] \
-    || refuse "$page or more reviews: this script reads one page only"
-jq -e --arg sha "$sha" --argjson need "$need_approvals" '
-    [.[] | select(.official and (.dismissed | not))] as $o
-    | ($o | map(select(.state == "REQUEST_CHANGES" or .state == "REQUEST_REVIEW")) | length) == 0
-      and ($o | map(select(.state == "APPROVED" and (.stale | not)
-                           and .commit_id == $sha)) | length) >= $need' \
-    <<<"$reviews" >/dev/null \
-    || refuse "needs $need_approvals official approval(s) on $sha, no change request and no pending review request"
+    # Gate 5: enough official approvals on the head SHA, no official change request.
+    need_approvals=$(jq '[.required_approvals // 0, 1] | max' <<<"$branch")
+    reviews=$(api_get "$api/pulls/$N/reviews?limit=$page")
+    [ "$(jq length <<<"$reviews")" -lt "$page" ] \
+        || refuse "$page or more reviews: this script reads one page only"
+    jq -e --arg sha "$sha" --argjson need "$need_approvals" '
+        [.[] | select(.official and (.dismissed | not))] as $o
+        | ($o | map(select(.state == "REQUEST_CHANGES" or .state == "REQUEST_REVIEW")) | length) == 0
+          and ($o | map(select(.state == "APPROVED" and (.stale | not)
+                               and .commit_id == $sha)) | length) >= $need' \
+        <<<"$reviews" >/dev/null \
+        || refuse "needs $need_approvals official approval(s) on $sha, no change request and no pending review request"
+}
+check_ci_and_reviews
 
 # Merge the exact head in a throwaway worktree. The trap is set only after
 # "git worktree add" succeeded, so it never removes a worktree it did not make.
@@ -205,7 +221,7 @@ head=$(git -C "$wt" rev-parse FETCH_HEAD)
 # Gate 7: the PR's own commits. "git merge -S" signs only the merge commit.
 # Only G passes: an SSH signature by a key outside gpg.ssh.allowedSignersFile
 # reads U, so U would admit a signature by anyone's key.
-sigs=$(git -C "$wt" log --format='%H %G?' "$REMOTE/$base..$head")
+sigs=$(git -C "$wt" log --no-show-signature --format='%H %G?' "$REMOTE/$base..$head")
 [ -n "$sigs" ] || refuse "nothing to merge: $sha is already in $base"
 if bad=$(grep -Ev ' G$' <<<"$sigs"); then
     printf '%s\n' "$bad" >&2
@@ -224,10 +240,12 @@ if ! git -C "$wt" merge -q --no-ff -S --signoff -m "Merge pull request #$N from 
 fi
 git -C "$wt" log --show-signature -1
 
-# Gate 9: right before the push, the PR must still be open on the same head
-# and base. A change between this read and the push itself goes unseen.
+# Gate 9: right before the push, the gates again on fresh reads, and the PR
+# still open on the same head and base. A change between these reads and the
+# push itself goes unseen.
+check_ci_and_reviews
 jq -e --arg sha "$sha" --arg base "$base" \
-    '.state == "open" and (.merged | not) and .head.sha == $sha and .base.ref == $base' \
+    '.state == "open" and (.merged | not) and (.draft | not) and .head.sha == $sha and .base.ref == $base' \
     <<<"$(api_get "$api/pulls/$N")" >/dev/null \
     || refuse "PR changed during the merge: run the script again"
 

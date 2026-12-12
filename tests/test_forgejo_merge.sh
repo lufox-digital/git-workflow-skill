@@ -107,14 +107,18 @@ setup() {
     status success '[{"status":"success","context":"ci/test"}]'
     reviews "$(approval 1 "$SHA")"
 }
-pr_json() { printf '{"state":"%s","merged":false,"head":{"sha":"%s"},"base":{"ref":"%s"}}' "$1" "$2" "$3"; }
+pr_json() { # pr_json <state> <sha> <base> [draft]
+    printf '{"state":"%s","merged":false,"draft":%s,"head":{"sha":"%s"},"base":{"ref":"%s"}}' "$1" "${4:-false}" "$2" "$3"
+}
 rule() { # rule <json>: merged over a rule that allows everything
     jq -n --argjson r "$1" '{name: "main", user_can_push: true, user_can_merge: true,
         enable_status_check: false, status_check_contexts: [], required_approvals: 0} + $r' \
         > "$D/api/branches_main.json"
 }
-status() { printf '{"state":"%s","statuses":%s}' "$1" "$2" > "$D/api/commits_${SHA}_status_limit_50.json"; }
-reviews() { printf '[%s]' "$1" > "$D/api/pulls_1_reviews_limit_50.json"; }
+status() { # status <state> <statuses> [n]: with n, only the n-th read gets it
+    printf '{"state":"%s","statuses":%s}' "$1" "$2" > "$D/api/commits_${SHA}_status_limit_50${3:+.$3}.json"
+}
+reviews() { printf '[%s]' "$1" > "$D/api/pulls_1_reviews_limit_50${2:+.$2}.json"; }
 approval() { # approval <user> <commit> [state] [official] [stale] [dismissed]
     printf '{"id":%s,"user":{"id":%s},"state":"%s","official":%s,"stale":%s,"dismissed":%s,"commit_id":"%s"}' \
         "$1" "$1" "${3:-APPROVED}" "${4:-true}" "${5:-false}" "${6:-false}" "$2"
@@ -179,6 +183,39 @@ rm -rf "$D/work"; git clone -q --depth 1 "file://$D/origin.git" "$D/work" 2>/dev
 run --check-merged -R o/r 1
 check "shallow: exit 3" 3 "$RC"
 says  "shallow: says unknown" "unknown:" "$OUT"
+
+echo "draft PR"
+setup draft; pr_json open "$SHA" main true > "$D/api/pulls_1.json"; merge
+refused draft "PR 1 is a draft"
+
+echo "PR turned into a draft during the merge"
+setup draft-late; pr_json open "$SHA" main true > "$D/api/pulls_1.2.json"; merge
+refused draft-late "PR changed during the merge"
+
+echo "shallow clone"
+setup shallow-merge; rm -rf "$D/work"; git clone -q --depth 1 "file://$D/origin.git" "$D/work" 2>/dev/null
+merge
+refused shallow-merge "this clone is shallow"
+
+echo "status context with a line break"
+setup ctx-newline
+rule '{"enable_status_check":true,"status_check_contexts":["ci/required"]}'
+status success '[{"status":"success","context":"other\nsuccess\tci/required"}]'
+merge
+refused ctx-newline "contains a tab or line break"
+
+echo "CI turns red while the merge runs"
+setup ci-late; status failure '[{"status":"failure","context":"ci/test"}]' 2; merge
+refused ci-late "CI on $SHA is not green"
+
+echo "approval withdrawn while the merge runs"
+setup review-late; reviews '' 2; merge
+refused review-late "needs 1 official approval(s)"
+
+echo "log.showSignature set in the user's config"
+setup show-signature; git -C "$D/work" config log.showSignature true; merge
+check "show-signature: exit 0" 0 "$RC"
+check "show-signature: main moved" yes "$MOVED"
 
 echo "PR not open"
 setup closed; pr_json closed "$SHA" main > "$D/api/pulls_1.json"; merge
