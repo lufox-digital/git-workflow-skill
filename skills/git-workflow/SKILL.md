@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: CC-BY-SA-4.0
 # SPDX-FileCopyrightText: Lufox Digital GmbH
 name: git-workflow
-description: "Use when branching strategies, implementing Conventional Commits, creating or reviewing PRs, dependent/stacked PR/MR safeguards, resolving PR review comments, merging PRs (including CI verification, auto-merge queues, and post-merge cleanup), managing PR review threads, merging PRs with signed commits, handling merge conflicts, verifying a merge didn't silently drop changes, syncing a long-diverged branch (e.g. master into integration), rebasing a long-lived branch onto a moved base or splitting one into several PRs, integrating Git with CI/CD, setting up git hooks (lefthook, captainhook, husky, pre-commit), debugging hook-install failures in git worktrees, or working in a bare-repo plus per-branch-worktree layout, including consolidating a directory that holds both a plain clone and a .bare. pr-status.sh also reads GitLab MRs; references/pull-request-workflow.md carries the other GitLab equivalents. Not for creating releases (use github-release) or diagnosing BLOCKED/won't-merge PRs (use github-project)."
+description: "Use when branching strategies, implementing Conventional Commits, creating or reviewing PRs, dependent/stacked PR/MR safeguards, resolving PR review comments, merging PRs (CI, auto-merge queues, cleanup), managing PR review threads, merging PRs with signed commits, handling merge conflicts, verifying a merge didn't silently drop changes, syncing a long-diverged branch (e.g. master into integration), rebasing a long-lived branch onto a moved base or splitting one into several PRs, integrating Git with CI/CD, setting up git hooks (lefthook, captainhook, husky, pre-commit), debugging hook-install failures in git worktrees, or working in a bare-repo plus per-branch-worktree layout, including consolidating a directory that holds both a plain clone and a .bare. pr-status.sh also reads GitLab MRs; references/pull-request-workflow.md covers the rest of GitLab plus Forgejo/Gitea merges and merge settings. Not for creating releases (use github-release) or diagnosing BLOCKED/won't-merge PRs (use github-project)."
 license: "(MIT AND CC-BY-SA-4.0). See LICENSE-MIT and LICENSE-CC-BY-SA-4.0"
 compatibility: "Requires uv (runs the scripts on Python 3.11 or later), git, gh CLI; yq for .spec-cleanup.yml. The plugin hook fails closed from Claude Code v2.1.295 (onFailure)."
 metadata:
@@ -18,7 +18,7 @@ allowed-tools: Bash(git:*) Bash(gh:*) Read Write
 
 Releases: `github-release`. BLOCKED-PR diagnosis: `github-project`.
 
-**GitHub first.** `pr-status.sh` also reads a GitLab merge request (`-R host/group/project <iid>`, needs `glab`) and prints the `glab` merge command; `pr-merge.sh`, `pr-sweep.sh`, the merge gate and review-thread handling speak GitHub only. For the rest of a GitLab merge request the `glab` calls are in `references/pull-request-workflow.md` § *GitLab: the same gate with `glab`*.
+**GitHub first.** `pr-status.sh` also reads a GitLab merge request (`-R host/group/project <iid>`, needs `glab`) and prints the `glab` merge command; `pr-merge.sh`, `pr-sweep.sh`, the merge gate and review-thread handling speak GitHub only. For the rest of a GitLab merge request the `glab` calls are in `references/pull-request-workflow.md` § *GitLab: the same gate with `glab`*. For Forgejo/Gitea, `forgejo-merge.sh` gates a PR and merges it locally with your signature; "Autodetect manual merge" and repository merge settings are in the same file, § *Forgejo / Gitea*.
 
 ## Critical Rules (Non-Negotiable)
 
@@ -90,6 +90,8 @@ Before merging: threads resolved, CI green (incl. annotations), rebased, signed,
 ./scripts/pr-merge.sh [-R owner/repo] [PR] [--dry-run|--self-reviewed|--retarget-stacked|--accept-step-failures] [--wait [--interval SEC] [--max-wait SEC] [--request-coderabbit]]
 # Many PRs (`owner/repo N` per line) to merge; stops on any NEXT it does not handle:
 ./scripts/pr-sweep.sh [--interval SEC] [--timeout SEC] [--attention FILE] LISTFILE
+# Forgejo/Gitea: gate, then merge locally and signed (FORGEJO_URL, FORGEJO_TOKEN):
+./scripts/forgejo-merge.sh [--remote NAME] [--check-merged] -R owner/repo N
 # What a repository expects, before the first artifact:
 ./scripts/repo-contribution-preflight.sh [--repo <dir>] [--section docs|templates|packaging|ci|tools]
 # Which copy is installed here (every script answers this):

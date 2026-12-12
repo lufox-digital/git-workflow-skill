@@ -4406,6 +4406,210 @@ own work, then wait for the new pipeline before merging. Observed on a two-MR
 stack in a `rebase_merge` project: after step 3 the child's diff held only its
 own commit.
 
+## Forgejo / Gitea: signed local merges and repository merge settings
+
+The GitHub scripts above do not apply. PRs are handled with the `fj` CLI
+(forgejo-cli); repository settings with the REST API (`/api/v1`) and an admin
+token. Source paths below refer to Forgejo v15.0.10, forgejo-cli v0.7.0 and
+Gitea v1.26.4.
+
+### The merge button does not carry your signature
+
+Forgejo's merge button and `fj pr merge` create new commits on the server for
+the methods `merge`, `rebase-merge` and `squash`; `rebase` rewrites the PR's
+commits there unless they already sit on top of the base branch. Those commits
+are unsigned unless the instance configures `[repository.signing]`, and even
+then they carry the server's key, not the author's.
+
+Two methods create no commit. `fast-forward-only` moves the base branch to the
+PR head (`git merge --ff-only` in `services/pull/merge_ff_only.go`): the PR's
+commits keep their own signatures, there is no merge commit, and it works only
+when the PR head already contains the base branch. `fj pr merge --method
+fast-forward-only` needs fj v0.7.0 or later (v0.6.0 has no such method).
+`manually-merged` (`fj pr merge --method manual`) only marks the PR as merged.
+
+A local merge signs the merge commit with the merger's key. The PR's own
+commits keep whatever signature they have, possibly none, so the script below
+checks them before merging. A push also skips the checks the merge button
+runs, so the script gates first.
+
+#### Gate and merge: `scripts/forgejo-merge.sh`
+
+`forgejo-merge.sh` runs the checks the merge button would run (one exception
+below), merges the PR head locally with `git merge --no-ff -S --signoff` and
+pushes the result to the PR's target branch. Run it inside a clone of the
+repository:
+
+```bash
+export FORGEJO_URL=https://forgejo.example.org FORGEJO_TOKEN=<token>
+./scripts/forgejo-merge.sh -R <owner>/<repo> <n>    # --remote NAME if not origin
+```
+
+It exits 0 after the push, 1 when a gate refuses, and 2 on a usage error; any
+other code comes from `curl` or `git`, with their message above it. A refusal
+happens before the push, so nothing has reached the server. `--help` lists the
+gates in order; `tests/test_forgejo_merge.sh` pins each one. What they check,
+and why:
+
+- The script merges into and pushes to the PR's target branch, never a
+  hard-coded `main`. It refuses a draft PR, which the merge button refuses
+  too, and a shallow clone: a shallow boundary can hide a PR commit from the
+  signature check.
+- `GET .../branches/{branch}` returns the rule that applies to the branch,
+  resolved by the server (`GetFirstMatchProtectedBranchRule` in
+  `routers/api/v1/repo/branch.go`), and needs only read access. For an
+  unprotected branch it returns no required contexts and
+  `required_approvals: 0`; the script still demands one official approval.
+  Without a rule, Forgejo counts the review of anyone with write access as
+  official (`IsOfficialReviewer` in `models/issues/review.go`). The script
+  checks that the answer names the PR's target branch (a branch name with
+  `#` or `?` would otherwise cut the URL and return another branch's rule),
+  then `user_can_push` and `user_can_merge` (the rule's merge allowlist,
+  `IsUserAllowedToMerge` in `services/pull/merge.go`).
+- Not checked: the rule's `block_on_outdated_branch`, which the branch
+  endpoint does not return (only the admin-only branch-protection endpoint
+  does). A PR behind its base branch is merged, so the merged tree may be a
+  combination CI never ran; where that matters, ask the author to update
+  the branch first.
+- The combined status must be `success`. Forgejo returns an empty `state`
+  when no status was reported for that SHA, and the script refuses that too.
+  If the repository has no CI at all, tell the user instead of merging
+  around the refusal.
+- A combined `success` covers only the statuses that were reported; a required
+  check that never ran is simply absent. The script therefore reads the rule's
+  `status_check_contexts`. Forgejo matches them as glob patterns
+  (`glob.Compile` in `services/pull/commit_status.go`). Bash matches `*`, `?`
+  and `[...]` the same way, but not `{a,b}`, and bash's `[[ == ]]` also reads
+  extglob forms such as `@(a|b)` even with `extglob` off, so the script stops
+  on a pattern with a brace or an extglob. Each pattern needs at least one
+  matching status, and every match must be `success`. A context holding a
+  tab or a line break stops the script, because it would split one status
+  into two records in that comparison.
+- Approvals are counted as Forgejo counts them (`GetGrantedApprovalsCount` in
+  `models/issues/pull.go`): official, non-dismissed approvals. Only each
+  reviewer's latest approval or change request is official. The script is
+  stricter than the server in two ways: an approval must be on the head SHA
+  and not stale, and any official change request blocks. A pending official
+  review request (`REQUEST_REVIEW` in the reviews list) blocks too, as the
+  merge button does with `block_on_official_review_requests`. It requires
+  `required_approvals`, and at least one.
+- Statuses and reviews are read as one page of 50 each. A full page stops the
+  script: a status or a change request on a later page would otherwise go
+  unseen.
+- `refs/pull/<n>/head` is the ref Forgejo keeps for every PR, fork PRs
+  included (`GetGitRefName` in `models/issues/pull.go`), so the merge takes
+  the head the gates checked, not a local branch that may be stale or missing.
+  A head that moved since the gates read it stops the script.
+- The PR's own commits must carry a good signature from a trusted key: `%G?`
+  is `G`. Every other letter stops the script, `U` included: an SSH signature
+  by a key that is not in `gpg.ssh.allowedSignersFile` reads `U` (measured
+  with git 2.56), so accepting it would admit a signature by anyone's key; for
+  GPG, `U` means the key's trust is unknown. `N` (no signature), `B` (bad),
+  `X` (expired signature), `Y` (expired key), `R` (revoked key) and `E`
+  (cannot be checked, usually because the signer's key is not in the local
+  keyring or allowed-signers file). `git merge -S` signs only the merge
+  commit; the PR's commits keep the signatures their authors made.
+- The merge runs in a fresh detached worktree under `$TMPDIR`, which the
+  script removes on exit. The bare-repo plus per-branch-worktree layout keeps
+  working: `git switch main` would fail there with `'main' is already used by
+  worktree` (see `advanced-git.md`).
+- A merge conflict means the PR does not apply to the current base. The script
+  aborts the merge and stops: resolving it locally would push code no reviewer
+  has seen. Any other merge failure, such as a signing error, keeps git's own
+  message, because updating the PR would not fix it.
+- After the merge, the script reads the statuses and reviews again and runs
+  the same gates on them, then reads the PR and stops when it was closed,
+  merged, made a draft, pushed to or retargeted during the merge. A change
+  between these reads and the push itself still goes unseen; the window is a
+  few API calls long.
+- `--signoff` because a repository with a DCO check rejects a merge commit
+  without it.
+- A protected base branch refuses the push (`Not allowed to push to protected
+  branch`) when its rule disables pushing, or when the rule has a push
+  allowlist and the user (or the user's team) is not on it; `user_can_push`
+  reports this in advance, and the script checks it first. The rule's required
+  approvals and status checks are evaluated only for merges through the UI or
+  API, never for a direct push (`routers/private/hook_pre_receive.go`): the
+  script's gates are the only checks this merge gets.
+- If the base branch moved since the fetch, the push is rejected as
+  non-fast-forward: run the script again.
+
+#### After the push: is the PR marked as merged?
+
+Forgejo marks the PR as merged after such a push only when the repository has
+**"Autodetect manual merge"** (`autodetect_manual_merge`) enabled and the PR
+head (`refs/pull/<n>/head`) is an ancestor of the base branch
+(`getMergeCommit` in `services/pull/check.go`). The check runs from the
+pull-request check queue, not during the push, so the PR can still read *Open*
+right after it. Read it again a little later (`fj pr status <n>`, or `merged`
+in `GET .../pulls/<n>`).
+
+If it still reads *Open*:
+
+1. Check whether the PR's current head is in its base branch:
+
+   ```bash
+   ./scripts/forgejo-merge.sh --check-merged -R <owner>/<repo> <n>
+   ```
+
+   It reads head and base from the API, fetches the PR head when the clone
+   lacks it, and exits 0 (in the base branch), 1 (not in it) or 3 (unknown:
+   the head could not be fetched, or the clone is shallow and the head was not
+   found in the history it has). If the head is not in the base branch, the
+   detector will never mark this merge: either the author pushed after the
+   merge, or a different commit was merged. Report that, with both SHAs.
+   "Unknown" is no answer either way: fetch the missing history (`git fetch
+   --unshallow`) and run it again.
+2. Check the setting. Forgejo's API does not return it (see below): read the
+   checkbox "Enable autodetect manual merge" in the repository's pull request
+   settings, or the database. Gitea v1.26.4 returns it in
+   `GET /api/v1/repos/{owner}/{repo}`.
+3. Report what you found: "detection still pending" while head and setting are
+   both in order, "Autodetect manual merge is off" only after reading it off.
+   Never close the PR by hand: it would be recorded as closed, not merged.
+
+### Repository merge settings live per repository
+
+- `app.ini` `[repository.pull-request]` only has `DEFAULT_MERGE_STYLE` and
+  `DEFAULT_UPDATE_STYLE`. They preselect values for **new** repositories; a new
+  repository still allows every merge style. Restricting merge styles means
+  changing each repository.
+- `PATCH /api/v1/repos/{owner}/{repo}` ignores every pull-request field
+  (`allow_merge_commits`, `allow_squash_merge`, `default_merge_style`,
+  `autodetect_manual_merge`, ...) unless the body also sends
+  `"has_pull_requests": true`. Sending it to a repository without the PR unit
+  switches the unit on, so skip those repositories.
+- On Forgejo, `GET /api/v1/repos/{owner}/{repo}` returns most of these fields
+  but **not** `allow_manual_merge` or `autodetect_manual_merge`: the response
+  struct `Repository` in `modules/structs/repo.go` has no such fields, only the
+  PATCH body `EditRepoOption` does. A "compare, then PATCH only on difference"
+  loop cannot see those two through the API there: read them from the database
+  (`repo_unit.config` where `type = 3`, keys `AllowManualMerge` and
+  `AutodetectManualMerge`), or accept that they are sent on every run. Gitea
+  v1.26.4 returns both in the GET response (`modules/structs/repo.go`,
+  `services/convert/repository.go`), so on Gitea compare them like the others.
+- As an admin, `GET /api/v1/repos/search` also returns other users' and
+  organisations' private repositories. Page with `limit` (capped by `[api]
+  MAX_RESPONSE_ITEMS`, default 50) and compare the result against the
+  `X-Total-Count` header.
+
+### A login-prohibited account cannot use its tokens
+
+An account with **"Prohibit login"** (`prohibit_login`) is refused on every API
+request, token included: `403 This account is prohibited from signing in`. A
+locked break-glass admin account is therefore unusable for automation. Use a
+dedicated admin service account whose random password nobody keeps:
+
+```bash
+forgejo admin user create --admin --username <svc> --email <address> \
+  --random-password --must-change-password=false >/dev/null
+forgejo admin user generate-access-token --username <svc> \
+  --token-name <name> --scopes write:repository --raw
+```
+
+`write:repository` is enough for an admin to list every repository and change
+its merge settings.
+
 ## Upstream and Community PRs: the Maintainer Is Watching Every Push
 
 In your own repository, churn is private until someone looks. In a foreign
