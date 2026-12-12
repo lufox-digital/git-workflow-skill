@@ -173,7 +173,7 @@ chmod +x ~/.claude/hooks/conflict-marker-gate.py
       {
         "matcher": "Bash",
         "hooks": [
-          { "type": "command", "command": "uv run $HOME/.claude/hooks/conflict-marker-gate.py || true" }
+          { "type": "command", "command": "PY=$(env -u VIRTUAL_ENV -u CONDA_PREFIX uv python find --system --directory \"$HOME/.claude/hooks\" \">=3.11\") && env -u VIRTUAL_ENV -u CONDA_PREFIX uv run --python \"$PY\" \"$HOME/.claude/hooks/conflict-marker-gate.py\" || true" }
         ]
       }
     ]
@@ -181,7 +181,7 @@ chmod +x ~/.claude/hooks/conflict-marker-gate.py
 }
 ```
 
-It fires only when the command actually runs `git commit` (`git -C <dir> commit` and `git -c k=v commit` included) and only when staged blobs carry a marker. It matches `<<<<<<<` and `>>>>>>>` (each followed by a space) at line start but deliberately **not** a bare `=======`, which is an ordinary RST section underline and would otherwise deny every docs commit. Any error, non-repo cwd or unreadable diff allows the command — the gate never blocks on its own failure.
+It fires only when the command actually runs `git commit` (`git -C <dir> commit` and `git -c k=v commit` included) and only when staged blobs carry a marker. It matches `<<<<<<<` and `>>>>>>>` (each followed by a space) at line start but deliberately **not** a bare `=======`, which is an ordinary RST section underline and would otherwise deny every docs commit. Any error, non-repo cwd or unreadable diff allows the command — the gate never blocks on its own failure. That includes a host without Python 3.11 or later: `uv python find` exits 2, `|| true` turns that into an allow, and the gate never runs. `uv python install 3.13` installs an interpreter; the check below shows whether the gate fires.
 
 Verify it against both directions before relying on it: stage a file containing a real marker (must deny) and a `.rst` file with a `=======` underline (must allow).
 
@@ -206,13 +206,17 @@ chmod +x ~/.claude/hooks/reference-worktree-gate.py
       {
         "matcher": "Bash",
         "hooks": [
-          { "type": "command", "command": "uv run $HOME/.claude/hooks/reference-worktree-gate.py || true" }
+          { "type": "command", "command": "PY=$(env -u VIRTUAL_ENV -u CONDA_PREFIX uv python find --system --directory \"$HOME/.claude/hooks\" \">=3.11\") && env -u VIRTUAL_ENV -u CONDA_PREFIX uv run --python \"$PY\" \"$HOME/.claude/hooks/reference-worktree-gate.py\" || true" }
         ]
       }
     ]
   }
 }
 ```
+
+Like Recipe 6, it allows every command when no Python 3.11 or later is
+installed, because `uv python find` exits 2 and `|| true` turns that into an
+allow; `uv python install 3.13` installs one.
 
 It denies `commit`, `add`, `merge`, `rebase`, `cherry-pick`, `revert`, `am`,
 `stash` and `reset --hard` when the effective directory is a `main/` (or
@@ -235,7 +239,9 @@ directory test is three lines (`basename in {main,master}`, parent under a known
 root, `.bare` sibling exists) and reusing one hook keeps the denial messages in
 one place.
 
-Verify both directions before relying on it: `uv run --python 3.11 python scripts/test_reference_worktree_gate.py`
+Verify both directions before relying on it: `PY=$(env -u VIRTUAL_ENV -u CONDA_PREFIX uv python find --system --directory "${CLAUDE_SKILL_DIR}" ">=3.11") && env -u VIRTUAL_ENV -u CONDA_PREFIX uv run --python "$PY" "${CLAUDE_SKILL_DIR}/../../scripts/test_reference_worktree_gate.py"`
+(the test ships with the plugin, not with a skill-only installation; in a
+checkout of this repository `${CLAUDE_SKILL_DIR}` is `skills/git-workflow`)
 builds a throwaway layout and checks that a commit in `main/` denies while
 `git -C <branch> commit` and a commit in a branch worktree pass.
 
