@@ -19,6 +19,9 @@
 #   pr-merge.sh                       # PR for the current branch
 #   pr-merge.sh 123
 #   pr-merge.sh -R owner/repo 123
+#   pr-merge.sh owner/repo#123        # or https://github.com/owner/repo/pull/123,
+#                                     # resolved by pr-status.sh; a GitLab
+#                                     # merge request URL is refused
 #   pr-merge.sh -R owner/repo 123 --dry-run   # print the command, run nothing
 #   pr-merge.sh -R owner/repo 123 --retarget-stacked
 #                                     # the repository deletes merged head
@@ -182,7 +185,14 @@ CR_MARGIN="${PR_MERGE_CODERABBIT_MARGIN:-60}"
 
 # A GitLab merge request (host/group/project, #331) is read by pr-status.sh,
 # but this script merges with gh only. Refuse before anything is called and
-# name the command pr-status.sh prints for it.
+# name the command pr-status.sh prints for it. The other PR reference forms
+# (owner/repo#N, a GitHub pull request URL) go to pr-status.sh as given, which
+# resolves them and reports the repository and number this script then uses.
+case "$PR" in
+  http://*/-/merge_requests/*|https://*/-/merge_requests/*)
+    die "$PR is a GitLab merge request; pr-merge.sh merges GitHub pull requests only. Read the gate with pr-status.sh $PR and run the cmd it prints on NEXT: merge" ;;
+  *) ;;
+esac
 case "$REPO" in
   */*/*)
     case "${REPO%%/*}" in
