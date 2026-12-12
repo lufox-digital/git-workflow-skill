@@ -4433,164 +4433,85 @@ commits keep whatever signature they have, possibly none, so the script below
 checks them before merging. A push also skips the checks the merge button
 runs, so the script gates first.
 
-#### Gate and merge, in one shell invocation
+#### Gate and merge: `scripts/forgejo-merge.sh`
 
-Run the whole block as one script (save it to a file and run that file, or
-pass it to one `bash -c`): every step reads the variables the gate sets, and
-an agent tool that starts a new shell per call would lose them between steps.
-`set -euo pipefail` stops the script at the first check that fails; a stop
-before the push changes nothing on the server.
+`forgejo-merge.sh` runs the checks the merge button would run, merges the PR
+head locally with `git merge --no-ff -S --signoff` and pushes the result to
+the PR's target branch. Run it inside a clone of the repository:
 
 ```bash
-#!/usr/bin/env bash
-set -euo pipefail
-api="$FORGEJO_URL/api/v1/repos/<owner>/<repo>"
-auth="Authorization: token $FORGEJO_TOKEN"
-n=<n>
-page=50
-
-# Gate 1: the PR is open; take its head SHA and target branch.
-pr=$(curl -fsS -H "$auth" "$api/pulls/$n")
-sha=$(jq -er 'select(.state == "open" and (.merged | not)) | .head.sha' <<<"$pr")
-base=$(jq -er '.base.ref' <<<"$pr")
-
-# The branch rule that applies to $base, as the server resolves it.
-branch=$(curl -fsS -H "$auth" "$api/branches/$base")
-jq -e '.user_can_push' <<<"$branch" >/dev/null \
-  || { echo "you may not push to $base"; exit 1; }
-
-# Gate 2: every reported status on the head SHA is green.
-combined=$(curl -fsS -H "$auth" "$api/commits/$sha/status?limit=$page")
-[ "$(jq '.statuses | length' <<<"$combined")" -lt "$page" ] \
-  || { echo "$page or more statuses: this script reads one page only"; exit 1; }
-jq -e '.state == "success"' <<<"$combined" >/dev/null \
-  || { echo "CI on $sha is not green"; exit 1; }
-
-# Gate 3: every context the rule requires reported success.
-while IFS= read -r pat; do
-  [ -n "$pat" ] || continue
-  case $pat in *'{'*) echo "pattern '$pat' needs Forgejo's glob syntax: check it by hand"; exit 1;; esac
-  found=
-  while read -r state ctx; do
-    [[ $ctx == $pat ]] || continue   # $pat unquoted on purpose: glob match
-    found=1
-    [ "$state" = success ] || { echo "required check '$ctx' is $state"; exit 1; }
-  done < <(jq -r '.statuses[] | "\(.status) \(.context)"' <<<"$combined")
-  [ -n "$found" ] || { echo "required check '$pat' did not report"; exit 1; }
-done < <(jq -r 'if .enable_status_check then .status_check_contexts[] else empty end' <<<"$branch")
-
-# Gate 4: enough official approvals on the head SHA, no official change request.
-need=$(jq '[.required_approvals, 1] | max' <<<"$branch")
-reviews=$(curl -fsS -H "$auth" "$api/pulls/$n/reviews?limit=$page")
-[ "$(jq length <<<"$reviews")" -lt "$page" ] \
-  || { echo "$page or more reviews: this script reads one page only"; exit 1; }
-jq -e --arg sha "$sha" --argjson need "$need" '
-    [.[] | select(.official and (.dismissed | not))] as $o
-    | ($o | map(select(.state == "REQUEST_CHANGES")) | length) == 0
-      and ($o | map(select(.state == "APPROVED" and (.stale | not)
-                           and .commit_id == $sha)) | length) >= $need' \
-    <<<"$reviews" >/dev/null \
-  || { echo "needs $need official approval(s) on $sha and no change request"; exit 1; }
-
-# Merge the exact head in a throwaway worktree.
-git fetch origin "+refs/heads/$base:refs/remotes/origin/$base"
-wt=$(mktemp -d "../merge-pr-$n.XXXXXX")
-git worktree add --detach "$wt" "origin/$base" || { rmdir "$wt"; exit 1; }
-trap 'git worktree remove --force "$wt"' EXIT
-git -C "$wt" fetch origin "pull/$n/head"
-[ "$(git -C "$wt" rev-parse FETCH_HEAD)" = "$sha" ] \
-  || { echo "PR head moved: run the script again"; exit 1; }
-
-# The PR's own commits: anything but a good signature (G or U) stops.
-sigs=$(git -C "$wt" log --format='%H %G?' "origin/$base..FETCH_HEAD")
-[ -n "$sigs" ] || { echo "nothing to merge: $sha is already in $base"; exit 1; }
-if grep -Ev ' [GU]$' <<<"$sigs"; then
-  echo "commits above are unsigned or not verified: ask the user before merging"; exit 1
-fi
-
-if ! git -C "$wt" merge --no-ff -S --signoff FETCH_HEAD; then
-  if [ -n "$(git -C "$wt" diff --name-only --diff-filter=U)" ]; then
-    echo "merge conflict: ask the PR author to update the branch"
-  else
-    echo "merge failed before a conflict: see git's error above"
-  fi
-  git -C "$wt" merge --abort 2>/dev/null || true
-  exit 1
-fi
-git -C "$wt" log --show-signature -1
-
-# Right before the push: the PR must still be open, on the same head and base.
-jq -e --arg sha "$sha" --arg base "$base" \
-  '.state == "open" and (.merged | not) and .head.sha == $sha and .base.ref == $base' \
-  <<<"$(curl -fsS -H "$auth" "$api/pulls/$n")" >/dev/null \
-  || { echo "PR changed during the merge: run the script again"; exit 1; }
-git -C "$wt" push origin "HEAD:refs/heads/$base"
+export FORGEJO_URL=https://forgejo.example.org FORGEJO_TOKEN=<token>
+./scripts/forgejo-merge.sh -R <owner>/<repo> <n>    # --remote NAME if not origin
 ```
 
-- `$base` is the PR's target branch. The script merges into and pushes to that
-  branch, never a hard-coded `main`.
+It exits 0 after the push, 1 when a gate refuses, and 2 on a usage error; any
+other code comes from `curl` or `git`, with their message above it. A refusal
+happens before the push, so nothing has reached the server. `--help` lists the
+gates in order; `tests/test_forgejo_merge.sh` pins each one. What they check,
+and why:
+
+- The script merges into and pushes to the PR's target branch, never a
+  hard-coded `main`.
 - `GET .../branches/{branch}` returns the rule that applies to the branch,
   resolved by the server (`GetFirstMatchProtectedBranchRule` in
   `routers/api/v1/repo/branch.go`), and needs only read access. For an
   unprotected branch it returns no required contexts and
-  `required_approvals: 0`; Gate 4 still demands one official approval.
+  `required_approvals: 0`; the script still demands one official approval.
   Without a rule, Forgejo counts the review of anyone with write access as
   official (`IsOfficialReviewer` in `models/issues/review.go`).
-- Gate 2 refuses an empty `state`: Forgejo returns one when no status was
-  reported for that SHA. If the repository has no CI at all, tell the user
-  instead of reading the empty state as green.
-- A combined `success` covers only the statuses that were reported; a required
-  check that never ran is simply absent. Gate 3 therefore reads the rule's
-  `status_check_contexts`. Forgejo matches them as glob patterns
+- The combined status must be `success`. Forgejo returns an empty `state`
+  when no status was reported for that SHA, and the script refuses that too.
+  If the repository has no CI at all, tell the user instead of merging
+  around the refusal.
+- A combined `success` covers only the statuses that were reported; a
+  required check that never ran is simply absent. The script therefore reads
+  the rule's `status_check_contexts`. Forgejo matches them as glob patterns
   (`glob.Compile` in `services/pull/commit_status.go`). Bash matches `*`,
   `?` and `[...]` the same way, but not `{a,b}`, so the script stops on a
   pattern with a brace. Each pattern needs at least one matching status, and
   every match must be `success`.
-- Gate 4 counts what Forgejo counts (`GetGrantedApprovalsCount` in
+- Approvals are counted as Forgejo counts them (`GetGrantedApprovalsCount` in
   `models/issues/pull.go`): official, non-dismissed approvals. Only each
   reviewer's latest approval or change request is official. The script is
   stricter than the server in two ways: an approval must be on the head SHA
   and not stale, and any official change request blocks. It requires
   `required_approvals`, and at least one.
-- The script reads one page of statuses and one of reviews, and stops when a
-  page comes back full: a status or a change request on a later page would
-  otherwise go unseen.
-- `refs/pull/<n>/head` is the ref Forgejo keeps for every PR, fork PRs included
-  (`GetGitRefName` in `models/issues/pull.go`), so the merge takes the head the
-  gate checked, not a local branch that may be stale or missing. The head check
-  runs right after the fetch: `git pull` and every later fetch overwrite
-  `FETCH_HEAD`. The first fetch names its destination, so `origin/$base`
-  exists even in a clone whose fetch refspec covers only one other branch.
-- `%G?` prints `G` for a good signature and `U` for a good one of unknown
-  validity. The script stops on every other letter: `N` (no signature), `B`
-  (bad), `X` (expired signature), `Y` (expired key), `R` (revoked key) and
+- Statuses and reviews are read as one page of 50 each. A full page stops the
+  script: a status or a change request on a later page would otherwise go
+  unseen.
+- `refs/pull/<n>/head` is the ref Forgejo keeps for every PR, fork PRs
+  included (`GetGitRefName` in `models/issues/pull.go`), so the merge takes
+  the head the gates checked, not a local branch that may be stale or missing.
+  A head that moved since the gates read it stops the script.
+- The PR's own commits must carry a good signature: `%G?` is `G`, or `U` (good,
+  unknown validity). Every other letter stops the script: `N` (no signature),
+  `B` (bad), `X` (expired signature), `Y` (expired key), `R` (revoked key) and
   `E` (cannot be checked, usually because the signer's key is not in the local
   keyring or allowed-signers file). `git merge -S` signs only the merge
   commit; the PR's commits keep the signatures their authors made.
-- The worktree is a fresh `mktemp` directory, and the `trap` that removes it
-  is set only after `git worktree add` succeeded, so the script never removes
-  a worktree it did not create.
-- A merge conflict means the PR does not apply to the current base. The
-  script aborts the merge and stops: resolving it locally would push code no
-  reviewer has seen. Any other merge failure, such as a signing error, keeps
-  git's own message, because updating the PR would not fix it.
-- The last read before the push stops the script when the PR was closed,
-  merged, pushed to or retargeted during the merge. A change between that read
-  and the push itself still goes unseen; the window is one API call long.
-- The detached worktree keeps the bare-repo plus per-branch-worktree layout
-  working: `git switch main` fails there with `'main' is already used by
+- The merge runs in a fresh detached worktree under `$TMPDIR`, which the
+  script removes on exit. The bare-repo plus per-branch-worktree layout keeps
+  working: `git switch main` would fail there with `'main' is already used by
   worktree` (see `advanced-git.md`).
+- A merge conflict means the PR does not apply to the current base. The script
+  aborts the merge and stops: resolving it locally would push code no reviewer
+  has seen. Any other merge failure, such as a signing error, keeps git's own
+  message, because updating the PR would not fix it.
+- Right before the push, the script reads the PR again and stops when it was
+  closed, merged, pushed to or retargeted during the merge. A change between
+  that read and the push itself still goes unseen; the window is one API call
+  long.
 - `--signoff` because a repository with a DCO check rejects a merge commit
   without it.
-- A protected base branch refuses the push (`Not allowed to push to protected branch`)
-  when its rule disables pushing, or when the rule has a push allowlist and
-  the user (or the user's team) is not on it; `user_can_push` reports this in
-  advance. The rule's required approvals and status checks are evaluated only
-  for merges through the UI or API, never for a direct push
-  (`routers/private/hook_pre_receive.go`): the gate above is the only check
-  this merge gets.
+- A protected base branch refuses the push (`Not allowed to push to protected
+  branch`) when its rule disables pushing, or when the rule has a push
+  allowlist and the user (or the user's team) is not on it; `user_can_push`
+  reports this in advance, and the script checks it first. The rule's required
+  approvals and status checks are evaluated only for merges through the UI or
+  API, never for a direct push (`routers/private/hook_pre_receive.go`): the
+  script's gates are the only checks this merge gets.
 - If the base branch moved since the fetch, the push is rejected as
-  non-fast-forward: run the script again from the start.
+  non-fast-forward: run the script again.
 
 #### After the push: is the PR marked as merged?
 
@@ -4604,30 +4525,18 @@ in `GET .../pulls/<n>`).
 
 If it still reads *Open*:
 
-1. Check whether the PR's current head is in its base branch. This block
-   reads both from the API, so it does not depend on the merge script's
-   shell:
+1. Check whether the PR's current head is in its base branch:
 
    ```bash
-   set -euo pipefail
-   api="$FORGEJO_URL/api/v1/repos/<owner>/<repo>"
-   auth="Authorization: token $FORGEJO_TOKEN"
-   n=<n>
-   pr=$(curl -fsS -H "$auth" "$api/pulls/$n")
-   sha=$(jq -er '.head.sha' <<<"$pr"); base=$(jq -er '.base.ref' <<<"$pr")
-   git fetch origin "+refs/heads/$base:refs/remotes/origin/$base"
-   rc=0; git merge-base --is-ancestor "$sha" "origin/$base" || rc=$?
-   case $rc in
-     0) echo "head $sha is in $base" ;;
-     1) echo "head $sha is NOT in $base" ;;
-     *) echo "unknown: $sha is not in this clone (shallow? run git fetch --unshallow)" ;;
-   esac
+   ./scripts/forgejo-merge.sh --check-merged -R <owner>/<repo> <n>
    ```
 
-   If the head is not in the base branch, the detector will never mark this
-   merge: either the author pushed after the merge, or a different commit was
-   merged. Report that, with both SHAs. "Unknown" is no answer either way:
-   fetch the missing history and run the block again.
+   It reads head and base from the API and exits 0 (in the base branch), 1
+   (not in it) or 3 (unknown: the commit is not in this clone, e.g. a shallow
+   one). If the head is not in the base branch, the detector will never mark
+   this merge: either the author pushed after the merge, or a different commit
+   was merged. Report that, with both SHAs. "Unknown" is no answer either way:
+   fetch the missing history (`git fetch --unshallow`) and run it again.
 2. Check the setting. Forgejo's API does not return it (see below): read the
    checkbox "Enable autodetect manual merge" in the repository's pull request
    settings, or the database. Gitea v1.26.4 returns it in
