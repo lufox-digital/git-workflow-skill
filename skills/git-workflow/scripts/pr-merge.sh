@@ -460,8 +460,9 @@ EOF
 # attestation on its head until such an approval arrived at 07:35Z, and the
 # gate answered merge at 07:49Z; --wait had already exited 1 at 07:04Z.
 # Waiting here opens no gate: the next read decides, and once the checks have
-# settled a request-review still ends the call with exit 1. A required context that never reports keeps
-# checks_settled false, so such a wait runs until --max-wait and ends there.
+# settled a request-review still ends the call with exit 1. A required
+# context that never reports keeps checks_settled false, so such a wait runs
+# until --max-wait and ends there.
 #
 # Under --self-reviewed, a request-review that appears while
 # waiting is attested as on the first read (once per call) when its reason is
