@@ -173,7 +173,7 @@ chmod +x ~/.claude/hooks/conflict-marker-gate.py
       {
         "matcher": "Bash",
         "hooks": [
-          { "type": "command", "command": "PY=$(env -u VIRTUAL_ENV -u CONDA_PREFIX uv python find --system --directory \"$HOME/.claude/hooks\" \">=3.11\") && env -u VIRTUAL_ENV -u CONDA_PREFIX uv run --python $PY \"$HOME/.claude/hooks/conflict-marker-gate.py\" || true" }
+          { "type": "command", "command": "PY=$(env -u VIRTUAL_ENV -u CONDA_PREFIX uv python find --system --directory \"$HOME/.claude/hooks\" \">=3.11\") && env -u VIRTUAL_ENV -u CONDA_PREFIX uv run --python \"$PY\" \"$HOME/.claude/hooks/conflict-marker-gate.py\" || true" }
         ]
       }
     ]
@@ -206,7 +206,7 @@ chmod +x ~/.claude/hooks/reference-worktree-gate.py
       {
         "matcher": "Bash",
         "hooks": [
-          { "type": "command", "command": "PY=$(env -u VIRTUAL_ENV -u CONDA_PREFIX uv python find --system --directory \"$HOME/.claude/hooks\" \">=3.11\") && env -u VIRTUAL_ENV -u CONDA_PREFIX uv run --python $PY \"$HOME/.claude/hooks/reference-worktree-gate.py\" || true" }
+          { "type": "command", "command": "PY=$(env -u VIRTUAL_ENV -u CONDA_PREFIX uv python find --system --directory \"$HOME/.claude/hooks\" \">=3.11\") && env -u VIRTUAL_ENV -u CONDA_PREFIX uv run --python \"$PY\" \"$HOME/.claude/hooks/reference-worktree-gate.py\" || true" }
         ]
       }
     ]
@@ -235,7 +235,7 @@ directory test is three lines (`basename in {main,master}`, parent under a known
 root, `.bare` sibling exists) and reusing one hook keeps the denial messages in
 one place.
 
-Verify both directions before relying on it: `PY=$(env -u VIRTUAL_ENV -u CONDA_PREFIX uv python find --system --directory "${CLAUDE_PLUGIN_ROOT}" ">=3.11") && env -u VIRTUAL_ENV -u CONDA_PREFIX uv run --python "$PY" "${CLAUDE_PLUGIN_ROOT}/scripts/test_reference_worktree_gate.py"`
+Verify both directions before relying on it: `PY=$(env -u VIRTUAL_ENV -u CONDA_PREFIX uv python find --system --directory "${CLAUDE_SKILL_DIR}" ">=3.11") && env -u VIRTUAL_ENV -u CONDA_PREFIX uv run --python "$PY" "${CLAUDE_SKILL_DIR}/../../scripts/test_reference_worktree_gate.py"`
 builds a throwaway layout and checks that a commit in `main/` denies while
 `git -C <branch> commit` and a commit in a branch worktree pass.
 
