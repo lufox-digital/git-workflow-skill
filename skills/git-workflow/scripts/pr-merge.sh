@@ -54,7 +54,10 @@
 #                                     # - while the gate answers a waiting step
 #                                     #   (wait, await-review, await-checks,
 #                                     #   await-capacity), re-read it until it
-#                                     #   answers merge, then merge;
+#                                     #   answers merge, then merge; the same
+#                                     #   for request-review while the checks
+#                                     #   have not settled (checks_settled
+#                                     #   false), as pr-status.sh --watch does;
 #                                     # - on a merge queue, until the entry has
 #                                     #   merged or left the queue, also for an
 #                                     #   entry that was queued before this
@@ -87,9 +90,10 @@
 # Exit codes: 0 merged (or queued) AND confirmed by reading the PR back.
 # With --wait, 0 also when the PR merged while the gate was being waited for.
 # 1 the gate is shut and nothing was attempted; with --wait also: the gate
-# turned to a step that is not a waiting one, it still answered a waiting step
-# when --max-wait ran out, the entry left the queue unmerged, or was still
-# queued when --max-wait ran out.
+# turned to a step that is not a waiting one (request-review once the checks
+# have settled), it still answered a waiting step when --max-wait ran out,
+# the entry left the queue unmerged, or was still queued when --max-wait ran
+# out.
 # 2 an error — usage, lookup, the merge call itself failed, or it exited 0
 # while nothing merged and nothing entered the queue; a merge that would close
 # stacked pull requests (see --retarget-stacked); with --wait also: the last
@@ -445,8 +449,21 @@ EOF
 # Only the waiting steps are waited out. merge goes on to the merge below; an
 # entry that is already queued goes to wait_in_queue and is not enqueued again
 # (that would restart its checks); any other step is the caller's, and ends
-# the call with exit 1 as without --wait. That includes request-review, with
-# one exception: under --self-reviewed, a request-review that appears while
+# the call with exit 1 as without --wait.
+#
+# request-review is the caller's step only once the checks have settled.
+# While checks_settled is false it is waited out like a waiting step — the
+# same field pr-status.sh --watch holds on for request-review (#186). The
+# review demand can still resolve on its own before the checks finish: an
+# approval that a workflow posts after the quality gates pass, which is how
+# lufox-digital/t3x-rte_ckeditor_image#1013 sat at request-review with the
+# attestation on its head until such an approval arrived at 07:35Z, and the
+# gate answered merge at 07:49Z; --wait had already exited 1 at 07:04Z.
+# Waiting here opens no gate: the next read decides, and once the checks have
+# settled a request-review still ends the call with exit 1. A required context that never reports keeps
+# checks_settled false, so such a wait runs until --max-wait and ends there.
+#
+# Under --self-reviewed, a request-review that appears while
 # waiting is attested as on the first read (once per call) when its reason is
 # one the flag accepts, the caller is the PR's human author, and the head is
 # still the head the call started on (START_HEAD). An attestation is never
@@ -528,6 +545,15 @@ EOF
   esac
 }
 
+# checks_unsettled_review: the last read is request-review while the checks
+# have not settled — checks_settled, the field pr-status.sh --watch holds on
+# for the same step. Only an explicit false holds: a status without the field
+# keeps the old answer (exit 1).
+checks_unsettled_review() {
+  [ "$ACTION" = "request-review" ] || return 1
+  printf '%s' "$STATUS" | jq -e '.checks_settled == false' >/dev/null 2>&1
+}
+
 # Said once per call: CodeRabbit answers a draft with "Draft PR not reviewed",
 # so a request there spends the hourly allowance on nothing.
 cr_draft_note() {
@@ -539,6 +565,7 @@ cr_draft_note() {
 
 gate_waitable() {
   is_waiting "$ACTION" && return 0
+  checks_unsettled_review && return 0
   case "$CR_STATE" in retry|hold|inflight) return 0 ;; *) return 1 ;; esac
 }
 
