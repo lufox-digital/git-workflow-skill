@@ -44,9 +44,8 @@ Agent receives task
 
 ## Build Infrastructure
 
-- **Build/hooks/** -- Git hook templates (pre-commit, pre-push) for local development
-- **Build/Scripts/** -- CI validation scripts (plugin version checks, skill validation)
-- **.envrc** -- direnv configuration that auto-configures git hooksPath
+- **.envrc** -- direnv configuration that installs the hooks of `.pre-commit-config.yaml`
+- **Release tag check** -- a release tag that differs from `.claude-plugin/plugin.json` is caught by the release workflow, which stops before building or publishing
 
 ## Distribution
 

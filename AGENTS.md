@@ -17,9 +17,6 @@ Expert patterns for Git version control: branching, commits, collaboration, and 
 │       ├── verify-git-workflow.sh  # Git workflow verification
 │       └── spec-cleanup-guard.sh   # Read-only gate for intermediate planning artifacts
 ├── .spec-cleanup.yml.example       # Template config for the spec-cleanup guard
-├── Build/
-│   ├── Scripts/                    # Build/validation scripts
-│   └── hooks/                      # Git hook templates (pre-commit, pre-push)
 ├── hooks/
 │   └── hooks.json                  # Hook configuration
 ├── scripts/
@@ -76,10 +73,10 @@ warning, past 500 an error. That matches the published guidance, *"Keep
 
 Earlier versions counted 500 words over the whole file, frontmatter included.
 This repository sat at 499 of those 500 words and left a script out of
-`SKILL.md` rather than spend fourteen words on it. The local hook
-`Build/hooks/pre-commit`, which `.envrc` enables, runs the same
-`.pre-commit-config.yaml` hooks when `pre-commit` is installed, so it
-enforces this budget too. Without `pre-commit` it lets the commit through.
+`SKILL.md` rather than spend fourteen words on it. `.envrc`
+installs the hooks of `.pre-commit-config.yaml` when `pre-commit` is
+installed, so the local `validate-skill` hook enforces this budget too.
+Without `pre-commit` only CI enforces it.
 
 When the body grows past the warning, move detail into an existing reference
 and keep the capability: a reader who cannot see that a script exists will not
