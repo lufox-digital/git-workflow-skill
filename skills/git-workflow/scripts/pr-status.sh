@@ -149,7 +149,7 @@
 # mergeState draft number title repo url author author_is_bot viewer
 # viewer_is_author base head headOid cross_repository pipeline checks
 # checks_settled threads unresolved_threads blocking_discussions_resolved
-# has_conflicts approved_by approvals_required reviewDecision
+# has_conflicts behind_by approved_by approvals_required reviewDecision
 # has_review_on_head coderabbit_on_head copilot_quota_exhausted
 # copilot_error_count self_review_on_head merge_methods squash_option
 # queue_active queue_entry remove_source_branch next. Any other key is absent.
@@ -1073,6 +1073,19 @@ snapshot_gitlab() {
   ap=$(gl "$mrp/approvals") || die "could not read the approvals of $FORGE_PROJECT!$PR"
   disc=$(gl_list "$mrp/discussions?per_page=100") || die "could not read the discussions of $FORGE_PROJECT!$PR"
   ps=$(gl "projects/$enc") || die "could not read the project settings of $FORGE_PROJECT"
+  # A project that merges semi-linear (rebase_merge) or fast-forward (ff) takes
+  # a branch only when it contains the target's head. GitLab reports
+  # need_rebase only once the merge request is ready, so a draft read showed
+  # nothing until the merge was refused. Count the target commits the head
+  # lacks (git rev-list --count head..target); a failed read stays null,
+  # never 0, because it says nothing about the distance.
+  local behind='null' method
+  method=$(jq -r '.merge_method // "merge"' <<<"$ps")
+  if [ "$(jq -r '.state' <<<"$mr")" = "opened" ] && { [ "$method" = "rebase_merge" ] || [ "$method" = "ff" ]; }; then
+    behind=$(gl "projects/$enc/repository/compare?from=$(jq -r '.sha' <<<"$mr")&to=$(jq -r '.target_branch | @uri' <<<"$mr")&straight=false" 2>/dev/null \
+      | jq -c 'if (.commits | type) == "array" then .commits | length else null end' 2>/dev/null) || behind='null'
+    [ -n "$behind" ] || behind='null'
+  fi
   jobs='[]'
   pid=$(jq -r '.head_pipeline.id // empty' <<<"$mr")
   # The pipeline of a merge request from a fork usually runs in the fork, and
@@ -1098,12 +1111,12 @@ snapshot_gitlab() {
   viewer=$(gl user 2>/dev/null | jq -r '.username // ""' 2>/dev/null) || viewer=""
   # Through stdin, not --argjson: discussions and jobs grow with the merge
   # request and would pass the argument length limit.
-  printf '%s\n' "$mr" "$ap" "$disc" "$ps" "$jobs" "$parents" \
+  printf '%s\n' "$mr" "$ap" "$disc" "$ps" "$jobs" "$parents" "$behind" \
     | jq -cn --arg host "$FORGE_HOST" --arg project "$FORGE_PROJECT" --arg viewer "$viewer" \
-        '[inputs] as [$mr, $ap, $d, $ps, $j, $mp]
+        '[inputs] as [$mr, $ap, $d, $ps, $j, $mp, $bh]
          | {host: $host, project: $project, viewer: $viewer, mr: $mr,
             approvals: $ap, discussions: $d, project_settings: $ps, jobs: $j,
-            merge_parents: $mp}' \
+            merge_parents: $mp, behind: $bh}' \
     | jq -c -f "$SCRIPT_DIR/pr-status-gitlab.jq"
 }
 
@@ -1112,6 +1125,7 @@ render_gitlab() {
     "MR !\(.number)  \(.title)",
     "  state       : \(.state)\(if .draft then " (DRAFT)" else "" end)  detailed_merge_status=\(.mergeState)  has_conflicts=\(.has_conflicts)",
     "  head        : \(.headOid[0:8]) on \(.head) -> \(.base)",
+    (if (.behind_by // 0) > 0 then "  behind      : \(.behind_by) commit(s) of \(.base) are not in the head" else empty end),
     "  pipeline    : \(if .pipeline == null then "none" else "\(.pipeline.id) \(.pipeline.status)\(if .pipeline.on_head then "" else " (for an older head)" end)" end) — \(.checks.pass) pass, \(.checks.fail) fail, \(.checks.pending) pending, \(.checks.skip) skip (of \(.checks.total) jobs)",
     (if (.checks.failing|length) > 0 then "  failing     : \(.checks.failing|join(", "))" else empty end),
     "  approvals   : \(if (.approved_by|length) > 0 then (.approved_by|join(", ")) else "none" end)",

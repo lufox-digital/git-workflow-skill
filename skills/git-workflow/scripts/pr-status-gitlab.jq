@@ -89,6 +89,9 @@ def running:  . as $s | ["created","pending","running","waiting_for_resource","p
     # `//` would replace an explicit false too; default only a missing value.
     blocking_discussions_resolved: (if $mr.blocking_discussions_resolved == null then true else $mr.blocking_discussions_resolved end),
     has_conflicts: ($mr.has_conflicts // false),
+    # Target commits the head lacks; read only for rebase_merge and ff projects,
+    # null when not read or unreadable.
+    behind_by: (.behind // null),
     approved_by: [(.approvals.approved_by // [])[] | .user.username],
     approvals_required: (.approvals.approvals_required // null),
     reviewDecision: "",
@@ -110,8 +113,14 @@ def running:  . as $s | ["created","pending","running","waiting_for_resource","p
 # sent to its default host as one project path.
 | .next =
   ( if $s.state != "OPEN" then {action:"none", why:"merge request is \($mr.state)"}
-    elif $s.draft then {action:"ready", why:"merge request is a draft",
-         cmd:"glab mr update \($mr.iid) --ready --repo https://\($s.repo)"}
+    elif $s.draft then
+         ({action:"ready", why:"merge request is a draft",
+           cmd:"glab mr update \($mr.iid) --ready --repo https://\($s.repo)"}
+          # GitLab names need_rebase only once the draft flag is gone: say it now,
+          # so the rebase comes before the pipeline that is waited for.
+          + (if ($s.behind_by // 0) > 0 and ($method == "rebase_merge" or $method == "ff") then
+               {note:"the branch is \($s.behind_by) commit(s) behind \($s.base) and the project merges with \($method): GitLab refuses the merge (need_rebase) until the branch is rebased, and the rebase starts a new pipeline. Rebase before the pipeline you wait for: glab mr rebase \($mr.iid) --repo https://\($s.repo)"}
+             else {} end))
     elif $s.has_conflicts or $dms == "conflict" then
          {action:"resolve-conflicts", why:"merge conflict with \($s.base)"}
     elif $dms == "need_rebase" then
