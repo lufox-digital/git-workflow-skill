@@ -1,6 +1,6 @@
 {
   "name": "git-workflow",
-  "version": "1.46.2",
+  "version": "1.47.0",
   "description": "Git workflow best practices with commit validation hooks",
   "author": {
     "name": "Lufox Digital GmbH",
