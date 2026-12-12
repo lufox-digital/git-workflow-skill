@@ -42,6 +42,7 @@ export HOME="$ROOT/home" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL="$ROOT/gitconfi
 unset SSH_AUTH_SOCK GIT_DIR GIT_WORK_TREE
 mkdir -p "$HOME"
 ssh-keygen -q -t ed25519 -N '' -C test -f "$ROOT/key" >/dev/null
+ssh-keygen -q -t ed25519 -N '' -C stranger -f "$ROOT/stranger" >/dev/null
 printf 'test@example.org namespaces="git" %s\n' "$(cat "$ROOT/key.pub")" > "$ROOT/allowed_signers"
 git config --global user.name "Test Merger"
 git config --global user.email test@example.org
@@ -58,7 +59,8 @@ git config --global advice.detachedHead false
 mkdir -p "$ROOT/bin"
 cat > "$ROOT/bin/curl" <<'STUB'
 #!/usr/bin/env bash
-printf '%s\n' "$*" >> "$FAKE_DIR/calls.log"
+printf '%s\n' "$*" >> "$FAKE_DIR/args.log"
+cat >> "$FAKE_DIR/stdin.log"
 url="${@: -1}"
 p="${url#*/api/v1/repos/o/r/}"
 k=$(printf '%s' "$p" | tr '/?=&' '____')
@@ -85,8 +87,9 @@ setup() {
         git switch -q -c feat
         echo pr > f; git add f
         case " $* " in
-            *" unsigned "*) git commit -q -m pr ;;
-            *)              git commit -q -S -m pr ;;
+            *" unsigned "*)    git commit -q -m pr ;;
+            *" unknown-key "*) git -c user.signingkey="$ROOT/stranger" commit -q -S -m pr ;;
+            *)                 git commit -q -S -m pr ;;
         esac
         git push -q origin HEAD:refs/pull/1/head
         case " $* " in
@@ -100,12 +103,16 @@ setup() {
     SHA=$(git -C "$D/origin.git" rev-parse refs/pull/1/head)
     git clone -q "$D/origin.git" "$D/work" 2>/dev/null
     pr_json open "$SHA" main > "$D/api/pulls_1.json"
-    rule '{"user_can_push":true,"enable_status_check":false,"status_check_contexts":[],"required_approvals":0}'
+    rule '{}'
     status success '[{"status":"success","context":"ci/test"}]'
     reviews "$(approval 1 "$SHA")"
 }
 pr_json() { printf '{"state":"%s","merged":false,"head":{"sha":"%s"},"base":{"ref":"%s"}}' "$1" "$2" "$3"; }
-rule() { printf '%s' "$1" > "$D/api/branches_main.json"; }
+rule() { # rule <json>: merged over a rule that allows everything
+    jq -n --argjson r "$1" '{name: "main", user_can_push: true, user_can_merge: true,
+        enable_status_check: false, status_check_contexts: [], required_approvals: 0} + $r' \
+        > "$D/api/branches_main.json"
+}
 status() { printf '{"state":"%s","statuses":%s}' "$1" "$2" > "$D/api/commits_${SHA}_status_limit_50.json"; }
 reviews() { printf '[%s]' "$1" > "$D/api/pulls_1_reviews_limit_50.json"; }
 approval() { # approval <user> <commit> [state] [official] [stale] [dismissed]
@@ -152,13 +159,20 @@ check "happy: merge commit has two parents" 2 "$(git -C "$D/origin.git" log -1 -
 check "happy: merge commit is signed" G "$(git -C "$D/origin.git" log -1 --format=%G? main)"
 says  "happy: merge commit is signed off" "Signed-off-by: Test Merger" "$(git -C "$D/origin.git" log -1 --format=%B main)"
 check "happy: second parent is the PR head" "$SHA" "$(git -C "$D/origin.git" rev-parse main^2)"
-says  "happy: token sent as header" "Authorization: token secret-token" "$(cat "$D/api/calls.log")"
+says  "happy: token sent as header" "Authorization: token secret-token" "$(cat "$D/api/stdin.log")"
+case "$(cat "$D/api/args.log")" in
+    *secret-token*) check "happy: token not in curl's argv" absent present ;;
+    *)              check "happy: token not in curl's argv" absent absent ;;
+esac
 run --check-merged -R o/r 1
 check "happy: --check-merged exit 0" 0 "$RC"
 says  "happy: --check-merged says so" "head $SHA is in main" "$OUT"
 
 echo "--check-merged before any merge, and in a shallow clone"
-setup unmerged; run --check-merged -R o/r 1
+# file:// clone: a local-path clone would copy refs/pull/* objects along.
+setup unmerged; rm -rf "$D/work"; git clone -q "file://$D/origin.git" "$D/work" 2>/dev/null
+check "unmerged: PR head not in the clone yet" missing "$(git -C "$D/work" cat-file -e "$SHA^{commit}" 2>/dev/null && echo present || echo missing)"
+run --check-merged -R o/r 1
 check "unmerged: exit 1" 1 "$RC"
 says  "unmerged: says so" "is NOT in main" "$OUT"
 rm -rf "$D/work"; git clone -q --depth 1 "file://$D/origin.git" "$D/work" 2>/dev/null
@@ -171,8 +185,16 @@ setup closed; pr_json closed "$SHA" main > "$D/api/pulls_1.json"; merge
 refused closed "PR 1 is not open"
 
 echo "no push right on the base branch"
-setup no-push; rule '{"user_can_push":false,"required_approvals":0}'; merge
+setup no-push; rule '{"user_can_push":false}'; merge
 refused no-push "you may not push to main"
+
+echo "no merge right on the base branch (merge allowlist)"
+setup no-merge; rule '{"user_can_merge":false}'; merge
+refused no-merge "you may not merge into main"
+
+echo "branch endpoint answered for another branch"
+setup other-rule; rule '{"name":"mai"}'; merge
+refused other-rule "answered for 'mai', not 'main'"
 
 echo "branch rule unreadable (404)"
 setup branch-404; rm "$D/api/branches_main.json"; merge
@@ -181,36 +203,42 @@ check "branch-404: main did not move" no "$MOVED"
 
 echo "required context did not report"
 setup ctx-missing
-rule '{"user_can_push":true,"enable_status_check":true,"status_check_contexts":["ci/lint"],"required_approvals":0}'
+rule '{"enable_status_check":true,"status_check_contexts":["ci/lint"]}'
 merge
 refused ctx-missing "required check 'ci/lint' did not report"
 
 echo "required context reported but not success"
 setup ctx-pending
-rule '{"user_can_push":true,"enable_status_check":true,"status_check_contexts":["ci/*"],"required_approvals":0}'
+rule '{"enable_status_check":true,"status_check_contexts":["ci/*"]}'
 status success '[{"status":"success","context":"ci/test"},{"status":"pending","context":"ci/lint"}]'
 merge
 refused ctx-pending "required check 'ci/lint' is pending"
 
 echo "required glob pattern matched and green"
 setup ctx-glob
-rule '{"user_can_push":true,"enable_status_check":true,"status_check_contexts":["ci/*"],"required_approvals":0}'
+rule '{"enable_status_check":true,"status_check_contexts":["ci/*"]}'
 merge
 check "ctx-glob: exit 0" 0 "$RC"
 check "ctx-glob: main moved" yes "$MOVED"
 
 echo "brace pattern"
 setup brace
-rule '{"user_can_push":true,"enable_status_check":true,"status_check_contexts":["ci/{test,lint}"],"required_approvals":0}'
+rule '{"enable_status_check":true,"status_check_contexts":["ci/{test,lint}"]}'
 merge
-refused brace "uses {a,b}"
+refused brace "uses {a,b} or an extglob"
+
+echo "extglob pattern"
+setup extglob
+rule '{"enable_status_check":true,"status_check_contexts":["ci/@(test|lint)"]}'
+merge
+refused extglob "uses {a,b} or an extglob"
 
 echo "two approvals required, one given"
-setup need-2-have-1; rule '{"user_can_push":true,"required_approvals":2}'; merge
+setup need-2-have-1; rule '{"required_approvals":2}'; merge
 refused need-2-have-1 "needs 2 official approval(s)"
 
 echo "two approvals required, two given"
-setup need-2-have-2; rule '{"user_can_push":true,"required_approvals":2}'
+setup need-2-have-2; rule '{"required_approvals":2}'
 reviews "$(approval 1 "$SHA"),$(approval 2 "$SHA")"; merge
 check "need-2-have-2: exit 0" 0 "$RC"
 check "need-2-have-2: main moved" yes "$MOVED"
@@ -239,6 +267,10 @@ echo "official change request beside an approval"
 setup change-request; reviews "$(approval 1 "$SHA"),$(approval 2 "$SHA" REQUEST_CHANGES)"; merge
 refused change-request "no change request"
 
+echo "pending official review request beside an approval"
+setup review-request; reviews "$(approval 1 "$SHA"),$(approval 2 "$SHA" REQUEST_REVIEW)"; merge
+refused review-request "no pending review request"
+
 echo "full page of statuses"
 setup full-status
 status success "[$(for i in $(seq 1 50); do printf '{"status":"success","context":"c%s"},' "$i"; done | sed 's/,$//')]"
@@ -261,6 +293,11 @@ echo "unsigned PR commit"
 setup unsigned unsigned; merge
 refused unsigned "unsigned or their signature is not verified"
 
+echo "PR commit signed by a key outside the allowed-signers file"
+setup unknown-key unknown-key; merge
+check "unknown-key: git reads the signature as U" U "$(git -C "$D/origin.git" log -1 --format=%G? "$SHA")"
+refused unknown-key "unsigned or their signature is not verified"
+
 echo "PR head already in the base branch"
 setup already already-merged; merge
 refused already "nothing to merge"
@@ -274,6 +311,15 @@ setup sign-fails
 (cd "$D/work" || exit 1; git config user.signingkey "$ROOT/missing-key")
 merge
 refused sign-fails "merge failed before a conflict"
+
+echo "post-checkout hook fails in the throwaway worktree"
+setup hook-fails
+mkdir -p "$D/hooks"; printf '#!/bin/sh\nexit 3\n' > "$D/hooks/post-checkout"; chmod +x "$D/hooks/post-checkout"
+git -C "$D/work" config core.hooksPath "$D/hooks"
+merge
+check "hook-fails: git's exit code passed on" 3 "$RC"
+check "hook-fails: main did not move" no "$MOVED"
+check "hook-fails: no worktree left" 0/1 "$LEFT"
 
 echo "PR retargeted during the merge"
 setup retargeted; pr_json open "$SHA" develop > "$D/api/pulls_1.2.json"; merge

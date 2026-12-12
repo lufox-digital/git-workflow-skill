@@ -26,7 +26,7 @@ The skill uses a layered content architecture:
    | Pull requests (GitHub) | `pr-status.sh` | Merge readiness of a pull request and the next valid action, printed as a command it does not run; `--watch` returns on the next actionable event |
    | Pull requests (GitHub) | `pr-merge.sh` | Merges a pull request with a method the repository allows, only when the gate is open, and reads the pull request back to confirm |
    | Pull requests (GitHub) | `pr-sweep.sh` | Drives a list of pull requests to merge: reads each with `pr-status.sh --json`, calls `pr-merge.sh` on `merge`, waits on the waiting actions, and stops with an attention file on every other action |
-   | Pull requests (Forgejo/Gitea) | `forgejo-merge.sh` | Checks a pull request the way the merge button would (open, push right, CI, required checks, approvals, signatures), then merges its head locally with `git merge --no-ff -S --signoff` and pushes it; `--check-merged` reports whether the head reached the base branch |
+   | Pull requests (Forgejo/Gitea) | `forgejo-merge.sh` | Checks a pull request the way the merge button would (open, push and merge right, CI, required checks, approvals, review requests, signatures), then merges its head locally with `git merge --no-ff -S --signoff` and pushes it; `--check-merged` reports whether the head reached the base branch |
    | Hook gates | `merge-gate.sh` | PreToolUse hook: denies `gh pr merge` while review threads are unresolved or the merge state is not `CLEAN` |
    | Hook gates | `conflict-marker-gate.py` | PreToolUse hook: denies `git commit` while staged content carries merge-conflict markers |
 

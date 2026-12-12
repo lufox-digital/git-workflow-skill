@@ -4435,9 +4435,10 @@ runs, so the script gates first.
 
 #### Gate and merge: `scripts/forgejo-merge.sh`
 
-`forgejo-merge.sh` runs the checks the merge button would run, merges the PR
-head locally with `git merge --no-ff -S --signoff` and pushes the result to
-the PR's target branch. Run it inside a clone of the repository:
+`forgejo-merge.sh` runs the checks the merge button would run (one exception
+below), merges the PR head locally with `git merge --no-ff -S --signoff` and
+pushes the result to the PR's target branch. Run it inside a clone of the
+repository:
 
 ```bash
 export FORGEJO_URL=https://forgejo.example.org FORGEJO_TOKEN=<token>
@@ -4458,23 +4459,35 @@ and why:
   unprotected branch it returns no required contexts and
   `required_approvals: 0`; the script still demands one official approval.
   Without a rule, Forgejo counts the review of anyone with write access as
-  official (`IsOfficialReviewer` in `models/issues/review.go`).
+  official (`IsOfficialReviewer` in `models/issues/review.go`). The script
+  checks that the answer names the PR's target branch (a branch name with
+  `#` or `?` would otherwise cut the URL and return another branch's rule),
+  then `user_can_push` and `user_can_merge` (the rule's merge allowlist,
+  `IsUserAllowedToMerge` in `services/pull/merge.go`).
+- Not checked: the rule's `block_on_outdated_branch`, which the branch
+  endpoint does not return (only the admin-only branch-protection endpoint
+  does). A PR behind its base branch is merged, so the merged tree may be a
+  combination CI never ran; where that matters, ask the author to update
+  the branch first.
 - The combined status must be `success`. Forgejo returns an empty `state`
   when no status was reported for that SHA, and the script refuses that too.
   If the repository has no CI at all, tell the user instead of merging
   around the refusal.
-- A combined `success` covers only the statuses that were reported; a
-  required check that never ran is simply absent. The script therefore reads
-  the rule's `status_check_contexts`. Forgejo matches them as glob patterns
-  (`glob.Compile` in `services/pull/commit_status.go`). Bash matches `*`,
-  `?` and `[...]` the same way, but not `{a,b}`, so the script stops on a
-  pattern with a brace. Each pattern needs at least one matching status, and
-  every match must be `success`.
+- A combined `success` covers only the statuses that were reported; a required
+  check that never ran is simply absent. The script therefore reads the rule's
+  `status_check_contexts`. Forgejo matches them as glob patterns
+  (`glob.Compile` in `services/pull/commit_status.go`). Bash matches `*`, `?`
+  and `[...]` the same way, but not `{a,b}`, and bash's `[[ == ]]` also reads
+  extglob forms such as `@(a|b)` even with `extglob` off, so the script stops
+  on a pattern with a brace or an extglob. Each pattern needs at least one
+  matching status, and every match must be `success`.
 - Approvals are counted as Forgejo counts them (`GetGrantedApprovalsCount` in
   `models/issues/pull.go`): official, non-dismissed approvals. Only each
   reviewer's latest approval or change request is official. The script is
   stricter than the server in two ways: an approval must be on the head SHA
-  and not stale, and any official change request blocks. It requires
+  and not stale, and any official change request blocks. A pending official
+  review request (`REQUEST_REVIEW` in the reviews list) blocks too, as the
+  merge button does with `block_on_official_review_requests`. It requires
   `required_approvals`, and at least one.
 - Statuses and reviews are read as one page of 50 each. A full page stops the
   script: a status or a change request on a later page would otherwise go
@@ -4483,10 +4496,13 @@ and why:
   included (`GetGitRefName` in `models/issues/pull.go`), so the merge takes
   the head the gates checked, not a local branch that may be stale or missing.
   A head that moved since the gates read it stops the script.
-- The PR's own commits must carry a good signature: `%G?` is `G`, or `U` (good,
-  unknown validity). Every other letter stops the script: `N` (no signature),
-  `B` (bad), `X` (expired signature), `Y` (expired key), `R` (revoked key) and
-  `E` (cannot be checked, usually because the signer's key is not in the local
+- The PR's own commits must carry a good signature from a trusted key: `%G?`
+  is `G`. Every other letter stops the script, `U` included: an SSH signature
+  by a key that is not in `gpg.ssh.allowedSignersFile` reads `U` (measured
+  with git 2.56), so accepting it would admit a signature by anyone's key; for
+  GPG, `U` means the key's trust is unknown. `N` (no signature), `B` (bad),
+  `X` (expired signature), `Y` (expired key), `R` (revoked key) and `E`
+  (cannot be checked, usually because the signer's key is not in the local
   keyring or allowed-signers file). `git merge -S` signs only the merge
   commit; the PR's commits keep the signatures their authors made.
 - The merge runs in a fresh detached worktree under `$TMPDIR`, which the
@@ -4531,12 +4547,14 @@ If it still reads *Open*:
    ./scripts/forgejo-merge.sh --check-merged -R <owner>/<repo> <n>
    ```
 
-   It reads head and base from the API and exits 0 (in the base branch), 1
-   (not in it) or 3 (unknown: the commit is not in this clone, e.g. a shallow
-   one). If the head is not in the base branch, the detector will never mark
-   this merge: either the author pushed after the merge, or a different commit
-   was merged. Report that, with both SHAs. "Unknown" is no answer either way:
-   fetch the missing history (`git fetch --unshallow`) and run it again.
+   It reads head and base from the API, fetches the PR head when the clone
+   lacks it, and exits 0 (in the base branch), 1 (not in it) or 3 (unknown:
+   the head could not be fetched, or the clone is shallow and the head was not
+   found in the history it has). If the head is not in the base branch, the
+   detector will never mark this merge: either the author pushed after the
+   merge, or a different commit was merged. Report that, with both SHAs.
+   "Unknown" is no answer either way: fetch the missing history (`git fetch
+   --unshallow`) and run it again.
 2. Check the setting. Forgejo's API does not return it (see below): read the
    checkbox "Enable autodetect manual merge" in the repository's pull request
    settings, or the database. Gitea v1.26.4 returns it in
