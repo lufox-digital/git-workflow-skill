@@ -1606,7 +1606,7 @@ the reviewed repository, and needs a logged-in `gh` and `jq`:
 
 ```bash
 <skill base directory>/scripts/external-pr-round.sh --org <org> [--org <org> ...] \
-  [--reviewer <login>] [--exclude <login> ...] [--json]
+  [--reviewer <login>] [--exclude <login> [--exclude <login> ...]] [--json]
 ```
 
 `--reviewer` defaults to the `gh` user; pass it when the reviews were posted
@@ -1635,14 +1635,16 @@ without regard to case.
   API first, because a crafted commit can share a 7-character prefix.
 - **It refuses a partial list.** The search API returns at most 1000 hits per
   query and sets `incomplete_results` when a search times out. The script
-  reads the pages twice, sorted by creation date, because a PR that closes or
-  opens between two page reads shifts the pages. In each of these cases, when
+  reads the pages twice, sorted by creation date, because a PR that closes
+  between two page reads shifts the later pages, so one PR can be skipped. In each of these cases, when
   the two reads name different PRs, and when fewer distinct items arrive than
   the total the search reported, the script
   exits 3 with the reason on stderr and no list. Rerun once: a PR opened
   during the run causes the same exit. If it repeats, run one `--org` at a
   time. Exit 1 means an API read failed, exit 2 a usage error; neither prints
-  a list. A hand-written search does not warn: `gh search prs` fetches 30
+  a list. Each organisation costs two reads of every search page, so several
+  large organisations in one run can reach the search rate limit (30 requests
+  a minute) and end with exit 1; run them one at a time. A hand-written search does not warn: `gh search prs` fetches 30
   results unless `--limit` says otherwise.
 - **Outside** means not a bot and an `author_association` other than
   `OWNER`, `MEMBER` or `COLLABORATOR`. A member whose membership is private

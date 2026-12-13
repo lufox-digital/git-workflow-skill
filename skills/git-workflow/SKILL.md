@@ -92,7 +92,7 @@ Before merging: threads resolved, CI green (incl. annotations), rebased, signed,
 # Many PRs (`owner/repo N` per line) to merge; stops on any NEXT it does not handle:
 ./scripts/pr-sweep.sh [--interval SEC] [--timeout SEC] [--attention FILE] LISTFILE
 # Outside contributors' open PRs: new, changed since your review, unmarked, unchanged:
-./scripts/external-pr-round.sh --org ORG [--org ORG ...] [--reviewer LOGIN] [--exclude LOGIN ...] [--json]
+./scripts/external-pr-round.sh --org ORG [--org ORG ...] [--reviewer LOGIN] [--exclude LOGIN [--exclude LOGIN ...]] [--json]
 # Forgejo/Gitea: gate, then merge locally and signed (FORGEJO_URL, FORGEJO_TOKEN):
 ./scripts/forgejo-merge.sh [--remote NAME] [--check-merged] -R owner/repo N
 # What a repository expects, before the first artifact:

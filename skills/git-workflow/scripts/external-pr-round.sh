@@ -13,7 +13,7 @@
 #
 # Usage:
 #   external-pr-round.sh --org ORG [--org ORG ...] [--reviewer LOGIN]
-#                        [--exclude LOGIN ...] [--json]
+#                        [--exclude LOGIN [--exclude LOGIN ...]] [--json]
 #
 #   --org        organisation to search; repeat for several
 #   --reviewer   login whose review marker counts (default: the gh user);
@@ -95,7 +95,7 @@ while [ $# -gt 0 ]; do
     *)          die "unknown argument: $1" ;;
   esac
 done
-[ ${#ORGS[@]} -gt 0 ] || die "usage: external-pr-round.sh --org ORG [--org ORG ...] [--reviewer LOGIN] [--exclude LOGIN ...] [--json]"
+[ ${#ORGS[@]} -gt 0 ] || die "usage: external-pr-round.sh --org ORG [--org ORG ...] [--reviewer LOGIN] [--exclude LOGIN [--exclude LOGIN ...]] [--json]"
 command -v jq >/dev/null || die "jq is required"
 
 if [ -z "$REVIEWER" ]; then
@@ -216,5 +216,5 @@ printf 'reviewer: %s · organisations: %s · outside PRs: %s\n' "$REVIEWER" "${O
 jq -r '.[] | [ .status, "\(.repo)#\(.number)", .head,
                (if .reviewed == "" then "-" else .reviewed end),
                (if .replies == null then "-" else "\(.replies) replies" end),
-               .author, .title ] | map(tostring | gsub("[\u0001-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]"; "?")) | @tsv' <<<"$rows" \
+               .author, .title ] | map(tostring | gsub("[\u0001-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]"; "?")) | @tsv' <<<"$rows" \
   | awk -F'\t' '{ printf "%-9s  %-45s  %-7s  %-7s  %-10s  %-20s  %s\n", $1, $2, $3, $4, $5, $6, $7 }'
