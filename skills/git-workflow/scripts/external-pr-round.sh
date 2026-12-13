@@ -6,8 +6,9 @@
 # Why this exists: a recurring "review the external PRs again, new and old"
 # round rebuilt three things by hand every time — the list of open PRs, the
 # filter to outside authors, and which PR got a commit after the last review.
-# One round missed PRs because a search was cut at 200 hits. This script does
-# the three steps the same way every time and refuses to answer from a list it
+# A hand-written search stops at its limit without a warning (gh search prs
+# fetches 30 results unless --limit says otherwise). This script does the
+# three steps the same way every time and refuses to answer from a list it
 # could not read in full.
 #
 # Usage:
@@ -26,22 +27,29 @@
 #
 # Review marker: a comment or review by --reviewer whose first line starts
 # with "Reviewed at <sha>", "Review at <sha>" or "Own review <sha>" (7 to 40
-# hex characters, optionally in backticks or as the text of a Markdown link).
-# The newest marker counts. Status:
+# hex characters, optionally in backticks or as the text of a Markdown link;
+# a link to .../commit/<40 hex> supplies the full SHA). The newest marker
+# counts. A short SHA that prefixes the head is resolved through the API
+# before the PR counts as unchanged: a crafted commit can share a 7-character
+# prefix, and a short SHA that does not resolve to the head reads as changed.
+# Status:
 #   new        the reviewer has neither commented on nor reviewed the PR
 #   changed    the marker names another commit than the current head
 #   unmarked   the reviewer commented or reviewed, but no first line names a
 #              commit, so the script cannot tell what was reviewed
 #   unchanged  the marker names the current head
-# "replies" counts comments by others than the reviewer and bots that are
-# newer than the marker (for unmarked: newer than the reviewer's last
-# comment or review), issue comments and review comments together, so an
-# unchanged PR whose author answered the review still stands out.
+# "replies" counts comments and reviews by others than the reviewer and bots
+# that are newer than the marker (for unmarked: newer than the reviewer's
+# last comment or review), so an unchanged PR whose author answered the
+# review still stands out.
+#
+# Archived repositories are left out (archived:false): their PRs cannot be
+# reviewed or merged.
 #
 # Exit codes: 0 listed, 1 an API read failed, 2 usage error, 3 the search
-# could not be read in full (more than 1000 hits, or fewer items than the
-# total it reported) — no list is printed then, because a partial list reads
-# like a complete one.
+# could not be read in full (more than 1000 hits, incomplete_results set by a
+# timed-out search, or fewer items than the total it reported) — no list is
+# printed then, because a partial list reads like a complete one.
 
 # SPDX-License-Identifier: MIT
 # SPDX-FileCopyrightText: Lufox Digital GmbH
@@ -99,7 +107,7 @@ excl_json="$(printf '%s\n' "${EXCLUDE[@]+"${EXCLUDE[@]}"}" | jq -R . | jq -sc 'm
 # query, so a larger total is reported, not silently cut.
 items="[]"
 for org in "${ORGS[@]}"; do
-  q="org:$org is:pr is:open"
+  q="org:$org is:pr is:open archived:false"
   total="$(gh api -X GET search/issues -f q="$q" -f per_page=1 --jq .total_count 2>/dev/null)" \
     || fail_api "search failed for $org"
   case "$total" in ''|*[!0-9]*) fail_api "search for $org returned no total" ;; esac
@@ -109,8 +117,13 @@ for org in "${ORGS[@]}"; do
   fi
   page_items="[]"
   if [ "$total" -gt 0 ]; then
-    page_items="$(gh api -X GET search/issues -f q="$q" -f per_page=100 --paginate --jq '.items[]' 2>/dev/null | jq -sc .)" \
+    pages="$(gh api -X GET search/issues -f q="$q" -f per_page=100 --paginate --jq '{incomplete: .incomplete_results, items}' 2>/dev/null | jq -sc .)" \
       || fail_api "search pages failed for $org"
+    if [ "$(jq 'any(.[]; .incomplete == true)' <<<"$pages")" = "true" ]; then
+      printf 'external-pr-round: the search for %s timed out (incomplete_results)\n' "$org" >&2
+      exit 3
+    fi
+    page_items="$(jq -c '[.[].items[]]' <<<"$pages")"
   fi
   got="$(jq length <<<"$page_items")"
   if [ "$got" -ne "$total" ]; then
@@ -146,7 +159,8 @@ while [ "$i" -lt "$n" ]; do
   row="$(jq -nc --argjson pr "$pr" --arg head "$head" --arg me "$REVIEWER" \
           --argjson ic "$ic" --argjson rv "$rv" --argjson rc "$rc" '
     def marker: (.body // "") | split("\n")[0]
-      | (capture("^(Reviewed at|Review at|Own review):? [\\[`]?(?<sha>[0-9a-f]{7,40})\\b")? // {}) | .sha;
+      | (capture("^(Reviewed at|Review at|Own review):? [\\[`]?(?<sha>[0-9a-f]{7,40})\\b`?(\\]\\([^)]*/commit/(?<full>[0-9a-f]{40})\\b)?")? // {})
+      | .sha as $s | if (.full != null and (.full | startswith($s // "-"))) then .full else $s end;
     ([$ic[], $rv[]] | map(select(.login == $me and .at != null))) as $mine
     | ($mine | map(. + {sha: marker}) | map(select(.sha != null)) | sort_by(.at) | last) as $m
     | ($mine | sort_by(.at) | last) as $last
@@ -155,11 +169,21 @@ while [ "$i" -lt "$n" ]; do
        elif $last != null then "unmarked"
        else "new" end) as $status
     | (($m // $last) | if . == null then null else .at end) as $since
-    | ([$ic[], $rc[]]
+    | ([$ic[], $rc[], $rv[]]
        | map(select(.login != $me and (.type // "") != "Bot" and (.login | endswith("[bot]") | not)))
        | map(select($since == null or .at > $since)) | length) as $replies
-    | $pr + {head: $head[0:7], reviewed: (($sha // "") | .[0:7]), status: $status,
+    | $pr + {head: $head[0:7], fullhead: $head, marker: ($sha // ""), reviewed: (($sha // "") | .[0:7]), status: $status,
              replies: (if $since == null then null else $replies end)}')"
+  # A short marker that prefixes the head is checked against the full SHA the
+  # API resolves it to; anything but the head (or a failed lookup) is changed.
+  if [ "$(jq -r .status <<<"$row")" = "unchanged" ]; then
+    marker="$(jq -r .marker <<<"$row")"
+    if [ "${#marker}" -lt 40 ]; then
+      full="$(gh api "repos/$repo/commits/$marker" --jq .sha 2>/dev/null)" || full=""
+      [ "$full" = "$head" ] || row="$(jq -c '.status = "changed"' <<<"$row")"
+    fi
+  fi
+  row="$(jq -c 'del(.fullhead, .marker)' <<<"$row")"
   rows="$(jq -c --argjson r "$row" '. + [$r]' <<<"$rows")"
   i=$((i + 1))
 done
@@ -175,5 +199,5 @@ printf 'reviewer: %s · organisations: %s · outside PRs: %s\n' "$REVIEWER" "${O
 jq -r '.[] | [ .status, "\(.repo)#\(.number)", .head,
                (if .reviewed == "" then "-" else .reviewed end),
                (if .replies == null then "-" else "\(.replies) replies" end),
-               .author, .title ] | @tsv' <<<"$rows" \
+               .author, .title ] | map(tostring | gsub("[\u0001-\u001f\u007f-\u009f]"; "?")) | @tsv' <<<"$rows" \
   | awk -F'\t' '{ printf "%-9s  %-45s  %-7s  %-7s  %-10s  %-20s  %s\n", $1, $2, $3, $4, $5, $6, $7 }'

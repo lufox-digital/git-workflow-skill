@@ -1608,20 +1608,25 @@ scripts/external-pr-round.sh --org <org> [--org <org> ...] [--exclude <login>] [
 ```
 
 - **Status per PR:** `new` (you have neither commented nor reviewed),
-  `changed` (your last review names an older commit than the head),
+  `changed` (your last review names another commit than the head),
   `unmarked` (you commented, but no first line names a commit) and
-  `unchanged`. A `replies` count shows comments by others after your review,
-  so an unchanged PR whose author answered still stands out.
+  `unchanged`. A `replies` count shows comments and reviews by others after
+  your review, so an unchanged PR whose author answered still stands out.
 - **The status rests on a marker you write.** Start every review with
-  `Reviewed at <sha>` (or a Markdown link around the SHA); `Own review <sha>`
-  and `Review at <sha>` count too. A review without it reads as `unmarked`,
-  and the script cannot tell whether the head changed since.
+  `Reviewed at <sha>`; `Review at <sha>` and `Own review <sha>` count too,
+  with the SHA plain, in backticks or as a Markdown link. A link to
+  `.../commit/<full SHA>` lets the script compare the full SHA. A short SHA
+  that prefixes the head is resolved through the API first, because a crafted
+  commit can share a 7-character prefix. A review without a marker reads as
+  `unmarked`, and the script cannot tell whether the head changed since.
 - **It refuses a partial list.** The search API returns at most 1000 hits per
-  query; above that, or when fewer items arrive than the total it reported, it
-  exits 3 and prints nothing. A hand-written `gh search prs --limit 200` cut a
-  211-PR organisation at 200 without a word (2026-12-13).
+  query and sets `incomplete_results` when a search times out. In either
+  case, and when fewer items arrive than the total it reported, the script
+  exits 3 and prints nothing. A hand-written search does not warn:
+  `gh search prs` fetches 30 results unless `--limit` says otherwise.
 - **Outside** means not a bot and an `author_association` other than
   `OWNER`, `MEMBER` or `COLLABORATOR`, as the API reports it to your token.
+  Archived repositories are left out, because their PRs cannot be reviewed.
 
 ## Review Thread Resolution (SHA Citation Required)
 
