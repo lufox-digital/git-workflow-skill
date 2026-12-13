@@ -1596,6 +1596,33 @@ gh api "repos/$R/pulls/$PR/comments" --paginate \
         | \"\(.start_line) \(.line) \(.path) \(.html_url)\""
 ```
 
+### A recurring round over outside contributors' PRs: `scripts/external-pr-round.sh`
+
+A standing "review the external PRs again, new and old" round starts from
+three facts: which PRs are open, which of them come from outside the
+organisation, and which got a commit after your last review. Read them with
+the script instead of rebuilding them by hand:
+
+```bash
+scripts/external-pr-round.sh --org <org> [--org <org> ...] [--exclude <login>] [--json]
+```
+
+- **Status per PR:** `new` (you have neither commented nor reviewed),
+  `changed` (your last review names an older commit than the head),
+  `unmarked` (you commented, but no first line names a commit) and
+  `unchanged`. A `replies` count shows comments by others after your review,
+  so an unchanged PR whose author answered still stands out.
+- **The status rests on a marker you write.** Start every review with
+  `Reviewed at <sha>` (or a Markdown link around the SHA); `Own review <sha>`
+  and `Review at <sha>` count too. A review without it reads as `unmarked`,
+  and the script cannot tell whether the head changed since.
+- **It refuses a partial list.** The search API returns at most 1000 hits per
+  query; above that, or when fewer items arrive than the total it reported, it
+  exits 3 and prints nothing. A hand-written `gh search prs --limit 200` cut a
+  211-PR organisation at 200 without a word (2026-12-13).
+- **Outside** means not a bot and an `author_association` other than
+  `OWNER`, `MEMBER` or `COLLABORATOR`, as the API reports it to your token.
+
 ## Review Thread Resolution (SHA Citation Required)
 
 **Never reply with "Addressed" or "Fixed" without citing the resolving commit SHA.** Review threads are resolved on GitHub's side, not by agent assertion.
