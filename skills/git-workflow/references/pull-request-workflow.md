@@ -3520,6 +3520,24 @@ Arm auto-merge / enqueue **only when all four hold**:
    — a re-requested bot review that has not landed yet counts as pending.
 4. **A quiet runner pool** — see below.
 
+**PRs that touch the same files: check their combined tree before queueing.**
+Each PR's CI ran against its own base, without the others. Fetch, then merge
+every such PR into a throwaway worktree on top of `origin/main`, one
+`git merge --no-edit <head>` per PR (the loop under
+[Many independent PRs, one queue](#many-independent-prs-one-queue-batch-them-into-an-integration-branch)),
+and run the repository's linters, static analysis and test collection on that
+tree. Merge one head at a time: an octopus merge (`git merge A B C`) stops at
+the first conflict and leaves the changes of every head in one conflicted index.
+A clean merge proves nothing here: two PRs that add a method of the same name
+to one class can merge without a conflict, as these two did. On 2026-12-12,
+<https://github.com/lufox-digital/timetracker/pull/1148> and another PR each
+added `createOfAnotherRequestProvider()` to the same test class, and each was
+green on its own. The other PR merged first. Both queue runs for
+[#1148](https://github.com/lufox-digital/timetracker/pull/1148) then
+failed on the combined tree with `Fatal error: Cannot redeclare …`, in the
+integration tests and in a PHPStan worker, and the queue removed the entry after
+32 minutes.
+
 **Do not enqueue into a busy runner pool.** A merge queue drops an entry whose
 required checks do not report within `check_response_timeout_minutes`. The REST
 docs state no default for that parameter — read the configured value from the
