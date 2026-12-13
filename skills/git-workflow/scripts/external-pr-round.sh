@@ -108,11 +108,11 @@ excl_json="$(printf '%s\n' "${EXCLUDE[@]+"${EXCLUDE[@]}"}" | jq -R . | jq -sc 'm
 # read_search ORG QUERY: every search page as one JSON array of items; exit 3
 # when the search API reports a timed-out (incomplete) result.
 read_search() {
-  local pages
-  pages="$(gh api -X GET search/issues -f q="$2" -f sort=created -f order=asc -f per_page=100 --paginate --jq '{incomplete: .incomplete_results, items}' 2>/dev/null | jq -sc .)" \
-    || fail_api "search pages failed for $1"
+  local org="$1" query="$2" pages
+  pages="$(gh api -X GET search/issues -f q="$query" -f sort=created -f order=asc -f per_page=100 --paginate --jq '{incomplete: .incomplete_results, items}' 2>/dev/null | jq -sc .)" \
+    || fail_api "search pages failed for $org"
   if [ "$(jq 'any(.[]; .incomplete == true)' <<<"$pages")" = "true" ]; then
-    printf 'external-pr-round: the search for %s timed out (incomplete_results)\n' "$1" >&2
+    printf 'external-pr-round: the search for %s timed out (incomplete_results)\n' "$org" >&2
     exit 3
   fi
   jq -c '[.[].items[]]' <<<"$pages"
@@ -125,7 +125,10 @@ for org in "${ORGS[@]}"; do
   q="org:$org is:pr is:open archived:false"
   total="$(gh api -X GET search/issues -f q="$q" -f per_page=1 --jq .total_count 2>/dev/null)" \
     || fail_api "search failed for $org"
-  case "$total" in ''|*[!0-9]*) fail_api "search for $org returned no total" ;; esac
+  case "$total" in
+    ''|*[!0-9]*) fail_api "search for $org returned no total" ;;
+    *) ;;
+  esac
   if [ "$total" -gt 1000 ]; then
     printf 'external-pr-round: %s has %s open PRs; the search API returns at most 1000\n' "$org" "$total" >&2
     exit 3
