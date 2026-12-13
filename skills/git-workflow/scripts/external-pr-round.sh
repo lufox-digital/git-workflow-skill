@@ -16,7 +16,8 @@
 #                        [--exclude LOGIN ...] [--json]
 #
 #   --org        organisation to search; repeat for several
-#   --reviewer   login whose review marker counts (default: the gh user)
+#   --reviewer   login whose review marker counts (default: the gh user);
+#                logins are compared without regard to case
 #   --exclude    author login to leave out even if outside; repeatable
 #   --json       print a JSON array instead of the table
 #
@@ -48,7 +49,8 @@
 #
 # Exit codes: 0 listed, 1 an API read failed, 2 usage error, 3 the search
 # could not be read in full (more than 1000 hits, incomplete_results set by a
-# timed-out search, or fewer items than the total it reported) — no list is
+# timed-out search, two reads of the pages naming different PRs, or fewer
+# distinct items than the total it reported) — no list is
 # printed then, because a partial list reads like a complete one.
 
 # SPDX-License-Identifier: MIT
@@ -101,7 +103,20 @@ if [ -z "$REVIEWER" ]; then
   [ -n "$REVIEWER" ] || fail_api "the gh user has no login; pass --reviewer"
 fi
 
-excl_json="$(printf '%s\n' "${EXCLUDE[@]+"${EXCLUDE[@]}"}" | jq -R . | jq -sc 'map(select(. != ""))')"
+excl_json="$(printf '%s\n' "${EXCLUDE[@]+"${EXCLUDE[@]}"}" | jq -R . | jq -sc 'map(select(. != "") | ascii_downcase)')"
+
+# read_search ORG QUERY: every search page as one JSON array of items; exit 3
+# when the search API reports a timed-out (incomplete) result.
+read_search() {
+  local pages
+  pages="$(gh api -X GET search/issues -f q="$2" -f sort=created -f order=asc -f per_page=100 --paginate --jq '{incomplete: .incomplete_results, items}' 2>/dev/null | jq -sc .)" \
+    || fail_api "search pages failed for $1"
+  if [ "$(jq 'any(.[]; .incomplete == true)' <<<"$pages")" = "true" ]; then
+    printf 'external-pr-round: the search for %s timed out (incomplete_results)\n' "$1" >&2
+    exit 3
+  fi
+  jq -c '[.[].items[]]' <<<"$pages"
+}
 
 # Search every organisation. The search API returns at most 1000 hits per
 # query, so a larger total is reported, not silently cut.
@@ -115,19 +130,21 @@ for org in "${ORGS[@]}"; do
     printf 'external-pr-round: %s has %s open PRs; the search API returns at most 1000\n' "$org" "$total" >&2
     exit 3
   fi
+  # The pages are read twice, sorted by creation date, and must name the same
+  # PRs: a PR that closes or opens between two page reads shifts the pages, so
+  # one PR can be skipped while the count still matches.
   page_items="[]"
   if [ "$total" -gt 0 ]; then
-    pages="$(gh api -X GET search/issues -f q="$q" -f per_page=100 --paginate --jq '{incomplete: .incomplete_results, items}' 2>/dev/null | jq -sc .)" \
-      || fail_api "search pages failed for $org"
-    if [ "$(jq 'any(.[]; .incomplete == true)' <<<"$pages")" = "true" ]; then
-      printf 'external-pr-round: the search for %s timed out (incomplete_results)\n' "$org" >&2
+    page_items="$(read_search "$org" "$q")" || exit $?
+    again="$(read_search "$org" "$q")" || exit $?
+    if [ "$(jq -c '[.[].id] | sort' <<<"$page_items")" != "$(jq -c '[.[].id] | sort' <<<"$again")" ]; then
+      printf 'external-pr-round: the open PRs of %s changed while they were read\n' "$org" >&2
       exit 3
     fi
-    page_items="$(jq -c '[.[].items[]]' <<<"$pages")"
   fi
-  got="$(jq length <<<"$page_items")"
+  got="$(jq '[.[].id] | unique | length' <<<"$page_items")"
   if [ "$got" -ne "$total" ]; then
-    printf 'external-pr-round: %s reported %s open PRs but %s were read\n' "$org" "$total" "$got" >&2
+    printf 'external-pr-round: %s reported %s open PRs but %s distinct ones were read\n' "$org" "$total" "$got" >&2
     exit 3
   fi
   items="$(jq -c --argjson a "$items" '$a + .' <<<"$page_items")"
@@ -138,7 +155,7 @@ outside="$(jq -c --argjson ex "$excl_json" '
     | select((.user.type // "") != "Bot")
     | select((.user.login // "") | endswith("[bot]") | not)
     | select(.author_association as $a | ["OWNER","MEMBER","COLLABORATOR"] | index($a) | not)
-    | select(.user.login as $l | $ex | index($l) | not)
+    | select((.user.login // "" | ascii_downcase) as $l | $ex | index($l) | not)
     | { repo: (.repository_url | sub("^.*/repos/"; "")), number, title,
         author: .user.login, association: .author_association } ]' <<<"$items")"
 
@@ -156,12 +173,12 @@ while [ "$i" -lt "$n" ]; do
     || fail_api "could not read the reviews of $repo#$num"
   rc="$(gh api --paginate "repos/$repo/pulls/$num/comments?per_page=100" --jq '.[] | {login: .user.login, type: .user.type, at: .created_at, body: ""}' 2>/dev/null | jq -sc .)" \
     || fail_api "could not read the review comments of $repo#$num"
-  row="$(jq -nc --argjson pr "$pr" --arg head "$head" --arg me "$REVIEWER" \
+  row="$(jq -nc --argjson pr "$pr" --arg head "$head" --arg me "$(printf '%s' "$REVIEWER" | tr '[:upper:]' '[:lower:]')" \
           --argjson ic "$ic" --argjson rv "$rv" --argjson rc "$rc" '
     def marker: (.body // "") | split("\n")[0]
-      | (capture("^(Reviewed at|Review at|Own review):? [\\[`]?(?<sha>[0-9a-f]{7,40})\\b`?(\\]\\([^)]*/commit/(?<full>[0-9a-f]{40})\\b)?")? // {})
+      | (capture("^(Reviewed at|Review at|Own review):? \\[?`?(?<sha>[0-9a-f]{7,40})\\b`?(\\]\\([^)]*/commit/(?<full>[0-9a-f]{40})\\b)?")? // {})
       | .sha as $s | if (.full != null and (.full | startswith($s // "-"))) then .full else $s end;
-    ([$ic[], $rv[]] | map(select(.login == $me and .at != null))) as $mine
+    ([$ic[], $rv[]] | map(select((.login // "" | ascii_downcase) == $me and .at != null))) as $mine
     | ($mine | map(. + {sha: marker}) | map(select(.sha != null)) | sort_by(.at) | last) as $m
     | ($mine | sort_by(.at) | last) as $last
     | ($m.sha // null) as $sha
@@ -170,7 +187,7 @@ while [ "$i" -lt "$n" ]; do
        else "new" end) as $status
     | (($m // $last) | if . == null then null else .at end) as $since
     | ([$ic[], $rc[], $rv[]]
-       | map(select(.login != $me and (.type // "") != "Bot" and (.login | endswith("[bot]") | not)))
+       | map(select((.login // "" | ascii_downcase) != $me and (.type // "") != "Bot" and ((.login // "") | endswith("[bot]") | not)))
        | map(select($since == null or .at > $since)) | length) as $replies
     | $pr + {head: $head[0:7], fullhead: $head, marker: ($sha // ""), reviewed: (($sha // "") | .[0:7]), status: $status,
              replies: (if $since == null then null else $replies end)}')"
@@ -199,5 +216,5 @@ printf 'reviewer: %s · organisations: %s · outside PRs: %s\n' "$REVIEWER" "${O
 jq -r '.[] | [ .status, "\(.repo)#\(.number)", .head,
                (if .reviewed == "" then "-" else .reviewed end),
                (if .replies == null then "-" else "\(.replies) replies" end),
-               .author, .title ] | map(tostring | gsub("[\u0001-\u001f\u007f-\u009f]"; "?")) | @tsv' <<<"$rows" \
+               .author, .title ] | map(tostring | gsub("[\u0001-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]"; "?")) | @tsv' <<<"$rows" \
   | awk -F'\t' '{ printf "%-9s  %-45s  %-7s  %-7s  %-10s  %-20s  %s\n", $1, $2, $3, $4, $5, $6, $7 }'

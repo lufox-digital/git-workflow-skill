@@ -48,6 +48,11 @@ if [ "$path" = "search/issues" ]; then
   f="$GH_DATA/search_$org.json"
   [ -f "$f" ] || { echo "stub: no search data for $org" >&2; exit 1; }
   if [ "$first" -eq 1 ]; then jq -r -c "$expr" "$f"; exit 0; fi
+  # search_<org>.2.json, when present, answers every second page read.
+  if [ -f "$GH_DATA/search_$org.2.json" ]; then
+    n=$(( $(cat "$GH_DATA/reads_$org" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$GH_DATA/reads_$org"
+    [ $(( n % 2 )) -eq 0 ] && f="$GH_DATA/search_$org.2.json"
+  fi
   jq -c "del(.total_count)" "$f" | jq -r -c "$expr"
   exit 0
 fi
@@ -59,7 +64,7 @@ chmod +x "$STUB_DIR/gh"
 
 item() { # item <repo> <number> <login> <type> <association> [title]
   jq -nc --arg r "$1" --argjson n "$2" --arg l "$3" --arg t "$4" --arg a "$5" --arg title "${6:-t$2}" \
-    '{repository_url: ("https://api.github.com/repos/" + $r), number: $n, title: $title,
+    '{id: ($r + "#" + ($n | tostring)), repository_url: ("https://api.github.com/repos/" + $r), number: $n, title: $title,
       user: {login: $l, type: $t}, author_association: $a}'
 }
 search() { # search <org> <total> <incomplete> <item>...
@@ -84,6 +89,15 @@ search over 1001 false
 search short 9 false "$(item o/a 1 ext1 User CONTRIBUTOR)"
 search inc 1 true "$(item o/a 1 ext1 User CONTRIBUTOR)"
 search broken 1 false "$(item q/z 1 ext1 User NONE)"
+# drift: the second read of the pages names another PR, same count
+search drift 1 false "$(item o/a 1 ext1 User CONTRIBUTOR)"
+cp "$D/search_drift.json" "$D/search_drift.1.json"
+search drift 1 false "$(item o/a 2 ext2 User NONE)"
+mv "$D/search_drift.json" "$D/search_drift.2.json"; mv "$D/search_drift.1.json" "$D/search_drift.json"
+# dup: the pages repeat one PR, so the item count matches a total of 2
+search dup 2 false "$(item o/a 1 ext1 User CONTRIBUTOR)" "$(item o/a 1 ext1 User CONTRIBUTOR)"
+# edge: a null comment user, a backticked link marker, a bidi override in the title
+search edge 1 false "$(item r/e 1 ext1 User NONE "$(printf 'a\u202eb')")"
 printf '{"login":"me"}\n' > "$D/user.json"
 
 pr() { # pr <repo> <number> <head> <issue-comments> <reviews> <review-comments>
@@ -124,6 +138,10 @@ commit p/c eeeeeee eeeeeee1111111111111111111111111111111bb
 # 11: short marker prefixes the head and the lookup fails -> changed
 pr p/c 11 abcdef0000000000000000000000000000000000 "[$(c me User 2026-01-02T00:00:00Z 'Reviewed at abcdef0.')]" '[]' '[]'
 
+# edge 1: a backticked SHA as link text, then a comment by a deleted user (user: null)
+HE=1234567890abcdef1234567890abcdef12345678
+MK="Reviewed at [\`1234567\`](https://x/r/e/commit/$HE)."
+pr r/e 1 "$HE" "[$(c me User 2026-01-02T00:00:00Z "$MK"),{\"user\":null,\"created_at\":\"2026-01-03T00:00:00Z\",\"body\":\"x\"}]" '[]' '[]'
 # 5-8: left out by the filters; their data exists so a broken filter shows
 #    up as a wrong list, not as a missing stub file
 for n in 5 6 7 8; do pr o/b "$n" "eeeeeee000$n" '[]' '[]' '[]'; done
@@ -175,6 +193,24 @@ check_eq "no list printed for an incomplete search" "" "$stdout"
 rc=0; stdout="$(run --org broken 2>/dev/null)" || rc=$?
 check_eq "a failed API read -> exit 1" "1" "$rc"
 check_eq "no list printed after a failed read" "" "$stdout"
+
+rc=0; stdout="$(run --org drift 2>/dev/null)" || rc=$?
+check_eq "pages that change between two reads -> exit 3" "3" "$rc"
+check_eq "no list printed for drifting pages" "" "$stdout"
+
+rc=0; stdout="$(run --org dup 2>/dev/null)" || rc=$?
+check_eq "a PR repeated across pages -> exit 3" "3" "$rc"
+check_eq "no list printed for repeated PRs" "" "$stdout"
+
+rc=0; edge="$(run --org edge --json)" || rc=$?
+check_eq "a comment by a null user does not stop the run" "0" "$rc"
+check_eq "backticked SHA as link text -> unchanged" "unchanged" "$(st "$edge" r/e 1 .status)"
+edget="$(run --org edge)"
+if printf '%s' "$edget" | grep -q "$(printf '\u202e')"; then bad "a bidi override in a title reaches the terminal"; else ok "a bidi override in a title is replaced"; fi
+
+out3="$(run --org o --reviewer ME --exclude SKIPME --json)"
+check_eq "--reviewer and --exclude ignore case" "o/a#1 o/a#2 o/b#3 o/b#4 unchanged" \
+  "$(jq -r '([.[] | "\(.repo)#\(.number)"] | sort | join(" ")) + " " + ([.[] | select(.number == 2) | .status][0])' <<<"$out3")"
 
 rc=0; run 2>/dev/null || rc=$?
 check_eq "missing --org -> exit 2" "2" "$rc"

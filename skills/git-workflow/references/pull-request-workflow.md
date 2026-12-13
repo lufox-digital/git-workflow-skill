@@ -1601,32 +1601,55 @@ gh api "repos/$R/pulls/$PR/comments" --paginate \
 A standing "review the external PRs again, new and old" round starts from
 three facts: which PRs are open, which of them come from outside the
 organisation, and which got a commit after your last review. Read them with
-the script instead of rebuilding them by hand:
+the script instead of rebuilding them by hand. It lives in this skill, not in
+the reviewed repository, and needs a logged-in `gh` and `jq`:
 
 ```bash
-scripts/external-pr-round.sh --org <org> [--org <org> ...] [--exclude <login>] [--json]
+<skill base directory>/scripts/external-pr-round.sh --org <org> [--org <org> ...] \
+  [--reviewer <login>] [--exclude <login> ...] [--json]
 ```
 
-- **Status per PR:** `new` (you have neither commented nor reviewed),
-  `changed` (your last review names another commit than the head),
-  `unmarked` (you commented, but no first line names a commit) and
-  `unchanged`. A `replies` count shows comments and reviews by others after
-  your review, so an unchanged PR whose author answered still stands out.
-- **The status rests on a marker you write.** Start every review with
-  `Reviewed at <sha>`; `Review at <sha>` and `Own review <sha>` count too,
-  with the SHA plain, in backticks or as a Markdown link. A link to
-  `.../commit/<full SHA>` lets the script compare the full SHA. A short SHA
-  that prefixes the head is resolved through the API first, because a crafted
-  commit can share a 7-character prefix. A review without a marker reads as
-  `unmarked`, and the script cannot tell whether the head changed since.
+`--reviewer` defaults to the `gh` user; pass it when the reviews were posted
+from another account, or every PR reads as `new`. Logins are compared
+without regard to case.
+
+- **Status per PR, and what to do with it:**
+  - `new`: you have neither commented nor reviewed. Review in full.
+  - `changed`: your newest comment or review that carries a marker names a
+    commit other than the head. Review the commits since the SHA in the
+    `reviewed` column.
+  - `unmarked`: you commented or reviewed, but no first line names a commit.
+    Review against the head and post a marker.
+  - `unchanged`: the marker names the current head. With `replies` above 0,
+    read and answer the replies; with 0, skip the PR.
+
+  `replies` counts comments and reviews by others (bots left out) after your
+  marker.
+- **The status rests on a marker you write.** The first line of the review or
+  comment body begins exactly with `Reviewed at <sha>`, `Review at <sha>` or
+  `Own review <sha>`, where `<sha>` is the head you reviewed in lowercase hex
+  (7 to 40 characters), plain, in backticks, or as the text of a link. Put nothing before
+  it: no heading, bold or quote. Written as `[<short sha>](.../commit/<full sha>)`
+  with the short SHA as the start of the full one, the script compares the
+  full SHA. Any other short SHA that prefixes the head is resolved through the
+  API first, because a crafted commit can share a 7-character prefix.
 - **It refuses a partial list.** The search API returns at most 1000 hits per
-  query and sets `incomplete_results` when a search times out. In either
-  case, and when fewer items arrive than the total it reported, the script
-  exits 3 and prints nothing. A hand-written search does not warn:
-  `gh search prs` fetches 30 results unless `--limit` says otherwise.
+  query and sets `incomplete_results` when a search times out. The script
+  reads the pages twice, sorted by creation date, because a PR that closes or
+  opens between two page reads shifts the pages. In each of these cases, when
+  the two reads name different PRs, and when fewer distinct items arrive than
+  the total the search reported, the script
+  exits 3 with the reason on stderr and no list. Rerun once: a PR opened
+  during the run causes the same exit. If it repeats, run one `--org` at a
+  time. Exit 1 means an API read failed, exit 2 a usage error; neither prints
+  a list. A hand-written search does not warn: `gh search prs` fetches 30
+  results unless `--limit` says otherwise.
 - **Outside** means not a bot and an `author_association` other than
-  `OWNER`, `MEMBER` or `COLLABORATOR`, as the API reports it to your token.
-  Archived repositories are left out, because their PRs cannot be reviewed.
+  `OWNER`, `MEMBER` or `COLLABORATOR`. A member whose membership is private
+  shows as `MEMBER` only to a token that can see the membership; to any other
+  token they appear as outside. Leave such colleagues out with
+  `--exclude <login>`. Archived repositories are left out, because their PRs
+  cannot be reviewed.
 
 ## Review Thread Resolution (SHA Citation Required)
 
