@@ -750,6 +750,9 @@ adding `--prune` to tidy up after a merge looks like two safe things at once.
 **Repair** is the same fetch without `--prune`; `origin/HEAD` starts resolving
 again by itself once its target exists, so it needs no separate `symbolic-ref`.
 Prune in its own call, or qualify the source as `refs/heads/<branch>`.
+A different `cannot lock ref`, `is at <sha> but expected <sha>` on a
+`gh-readonly-queue/*` ref, comes from fetching a merge queue's short-lived
+branches; see [Leave merge-queue branches out of the fetch glob](#leave-merge-queue-branches-out-of-the-fetch-glob).
 
 The reads are not optional here. Everywhere else `--force` is the flag you
 leave off so the uncommitted-changes check can catch a removal you did not
@@ -1268,6 +1271,67 @@ netresearch/concourse-ci-skill: `branch -d` refused a freshly merged branch in
 each, while `merge-base --is-ancestor` against `origin/main` held. Reproduced
 on git 2.55.0 in a throwaway bare clone with a `--no-ff` merge and a deleted
 remote branch.)
+
+#### Leave merge-queue branches out of the fetch glob
+
+A GitHub merge queue creates one `gh-readonly-queue/<base>/pr-<n>-<sha>`
+branch per entry and moves or deletes it within minutes. The glob refspec
+`+refs/heads/*:refs/remotes/origin/*` of this layout fetches every one of them.
+On 2026-12-12, in a `.bare` with that refspec where several agents fetched
+while a merge queue was active, a fetch failed with:
+
+```console
+error: cannot lock ref 'refs/remotes/origin/gh-readonly-queue/main/pr-1146-3525af68a8eb6278d6958f1c9b0e8d9fc8920e6c': is at b4baf9b47c712e09eee14156ee6ca996a8c91d43 but expected 125e56d183fdaef1bd20e068c0a7caca2528fe94
+```
+
+`is at <sha> but expected <sha>` means the ref changed between the moment this
+fetch read it and the moment it locked it for the update. The cause is not
+established. The hypothesis is two fetches in the same `.bare` racing on a
+short-lived queue ref; it was not reproduced. `git fetch origin main` got
+through at the time: with the glob configured it updates `origin/main` and
+leaves every other ref alone.
+
+The lasting fix is a negative refspec, plus a one-time cleanup of the queue
+refs already fetched:
+
+```bash
+git -C .bare config --add remote.origin.fetch '^refs/heads/gh-readonly-queue/*'
+git -C .bare for-each-ref --format='delete %(refname)' refs/remotes/origin/gh-readonly-queue/ \
+  | git -C .bare update-ref --stdin
+```
+
+The cleanup is not optional. The negative refspec stops new queue refs from
+being fetched, and it also exempts the old ones from `--prune`, so a queue ref
+fetched before the config change stays forever. Measured on git 2.56.1 in a
+throwaway bare clone whose remote had `main` and `gh-readonly-queue/main/pr-1-abc`:
+after the config change, `git fetch origin` did not fetch a new
+`gh-readonly-queue/main/pr-2-def`, and after the remote deleted `pr-1-abc`,
+`fetch --prune` kept its ref:
+
+```console
+$ git -C .bare fetch --prune origin
+$ git -C .bare for-each-ref --format='%(refname)' refs/remotes
+refs/remotes/origin/HEAD
+refs/remotes/origin/gh-readonly-queue/main/pr-1-abc
+refs/remotes/origin/main
+```
+
+A second clone without the negative refspec, fetched once before the remote
+deleted `pr-1-abc` and once after, deleted that ref on the same
+`fetch --prune` (one line of its output):
+
+```console
+ - [deleted]         (none)     -> origin/gh-readonly-queue/main/pr-1-abc
+```
+
+The cleanup line then removed it in the first clone:
+
+```console
+$ git -C .bare for-each-ref --format='delete %(refname)' refs/remotes/origin/gh-readonly-queue/ | git -C .bare update-ref --stdin
+$ git -C .bare for-each-ref --format='%(refname)' refs/remotes
+refs/remotes/origin/HEAD
+refs/remotes/origin/main
+```
 
 ### "Is This Branch Safe to Delete?" Is Not an Ancestry Question
 
