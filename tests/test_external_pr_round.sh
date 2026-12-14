@@ -5,8 +5,8 @@
 # the four statuses (new, changed, unmarked, unchanged), the marker forms
 # (plain, Markdown link with a full SHA, backticks with a colon, review body),
 # the API check of a short marker, the replies count, several organisations,
-# control characters in titles, and the refusal to print a list the search
-# could not read in full.
+# control characters in titles, the refusal to print a list the search
+# could not read in full, and discussions too large for a command argument.
 #
 # Runs without network: gh is a stub that answers each API path from a file
 # and applies the --jq filter with the real jq.
@@ -88,6 +88,15 @@ search p 3 false \
 search over 1001 false
 search short 9 false "$(item o/a 1 ext1 User CONTRIBUTOR)"
 search inc 1 true "$(item o/a 1 ext1 User CONTRIBUTOR)"
+search zinc 0 true
+# bigbody: a member PR whose search item carries a 200 kB body; bigtalk: an
+# outside PR with a 200 kB comment. Built from files, because a 200 kB
+# argument exceeds the argument limit in the test as well.
+head -c 200000 /dev/zero | tr '\0' x > "$STUB_DIR/big.txt"
+jq -nc --rawfile b "$STUB_DIR/big.txt" '{total_count: 1, incomplete_results: false, items: [{id: "s/m#1",
+  repository_url: "https://api.github.com/repos/s/m", number: 1, title: "t1", body: $b,
+  user: {login: "member", type: "User"}, author_association: "MEMBER"}]}' > "$D/search_bigbody.json"
+search bigtalk 1 false "$(item s/t 1 ext1 User NONE)"
 search broken 1 false "$(item q/z 1 ext1 User NONE)"
 # drift: the second read of the pages names another PR, same count
 search drift 1 false "$(item o/a 1 ext1 User CONTRIBUTOR)"
@@ -148,6 +157,9 @@ for n in 5 6 7 8; do pr o/b "$n" "eeeeeee000$n" '[]' '[]' '[]'; done
 # broken: comments exist, the PR itself cannot be read -> exit 1
 pr q/z 1 unused '[]' '[]' '[]'
 rm "$D/repos_q_z_pulls_1.json"
+pr s/t 1 ccccccc1234 '[]' '[]' '[]'
+jq -nc --rawfile b "$STUB_DIR/big.txt" '[{user: {login: "other", type: "User"}, created_at: "2026-01-01T00:00:00Z", body: $b}]' \
+  > "$D/repos_s_t_issues_1_comments.json"
 
 run() { PATH="$STUB_DIR:$PATH" GH_DATA="$D" "$SCRIPT" "$@"; }
 st() { jq -r --arg r "$2" --argjson n "$3" '.[] | select(.repo == $r and .number == $n) | '"$4" <<<"$1"; }
@@ -211,6 +223,15 @@ if printf '%s' "$edget" | grep -q "$(printf '\u202e')"; then bad "a bidi overrid
 out3="$(run --org o --reviewer ME --exclude SKIPME --json)"
 check_eq "--reviewer and --exclude ignore case" "o/a#1 o/a#2 o/b#3 o/b#4 unchanged" \
   "$(jq -r '([.[] | "\(.repo)#\(.number)"] | sort | join(" ")) + " " + ([.[] | select(.number == 2) | .status][0])' <<<"$out3")"
+
+rc=0; stdout="$(run --org zinc 2>/dev/null)" || rc=$?
+check_eq "incomplete_results on a count of 0 -> exit 3" "3" "$rc"
+check_eq "no empty list printed for a timed-out count" "" "$stdout"
+
+rc=0; big="$(run --org bigbody --org o --exclude skipme --json 2>/dev/null)" || rc=$?
+check_eq "a 200 kB search item does not stop the run" "0 4" "$rc $(jq length <<<"$big" 2>/dev/null)"
+rc=0; big="$(run --org bigtalk --json 2>/dev/null)" || rc=$?
+check_eq "a 200 kB comment does not stop the run" "0 new" "$rc $(st "$big" s/t 1 .status 2>/dev/null)"
 
 rc=0; run 2>/dev/null || rc=$?
 check_eq "missing --org -> exit 2" "2" "$rc"

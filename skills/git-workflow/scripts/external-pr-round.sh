@@ -26,7 +26,8 @@
 # is what the API reports to YOUR token; a member with private membership is
 # reported as MEMBER only to a token that can see the membership.
 #
-# Review marker: a comment or review by --reviewer whose first line starts
+# Review marker: an issue comment or a review body by --reviewer (an inline
+# comment on a line does not count) whose first line starts
 # with "Reviewed at <sha>", "Review at <sha>" or "Own review <sha>" (7 to 40
 # hex characters, optionally in backticks or as the text of a Markdown link;
 # a link to .../commit/<40 hex> supplies the full SHA). The newest marker
@@ -123,8 +124,14 @@ read_search() {
 items="[]"
 for org in "${ORGS[@]}"; do
   q="org:$org is:pr is:open archived:false"
-  total="$(gh api -X GET search/issues -f q="$q" -f per_page=1 --jq .total_count 2>/dev/null)" \
+  count="$(gh api -X GET search/issues -f q="$q" -f per_page=1 --jq '"\(.total_count) \(.incomplete_results)"' 2>/dev/null)" \
     || fail_api "search failed for $org"
+  total="${count%% *}"
+  # A timed-out count can report 0 hits, which would skip the page reads.
+  if [ "${count#* }" = "true" ]; then
+    printf 'external-pr-round: the search for %s timed out (incomplete_results)\n' "$org" >&2
+    exit 3
+  fi
   case "$total" in
     ''|*[!0-9]*) fail_api "search for $org returned no total" ;;
     *) ;;
@@ -150,7 +157,9 @@ for org in "${ORGS[@]}"; do
     printf 'external-pr-round: %s reported %s open PRs but %s distinct ones were read\n' "$org" "$total" "$got" >&2
     exit 3
   fi
-  items="$(jq -c --argjson a "$items" '$a + .' <<<"$page_items")"
+  # Bulk JSON reaches jq through /dev/fd, never as an argument: search items
+  # carry PR bodies, and a large array exceeds the argument limit (E2BIG).
+  items="$(jq -cs '.[0] + .[1]' <(printf '%s' "$items") <(printf '%s' "$page_items"))"
 done
 
 outside="$(jq -c --argjson ex "$excl_json" '
@@ -177,11 +186,11 @@ while [ "$i" -lt "$n" ]; do
   rc="$(gh api --paginate "repos/$repo/pulls/$num/comments?per_page=100" --jq '.[] | {login: .user.login, type: .user.type, at: .created_at, body: ""}' 2>/dev/null | jq -sc .)" \
     || fail_api "could not read the review comments of $repo#$num"
   row="$(jq -nc --argjson pr "$pr" --arg head "$head" --arg me "$(printf '%s' "$REVIEWER" | tr '[:upper:]' '[:lower:]')" \
-          --argjson ic "$ic" --argjson rv "$rv" --argjson rc "$rc" '
+          --slurpfile ic <(printf '%s' "$ic") --slurpfile rv <(printf '%s' "$rv") --slurpfile rc <(printf '%s' "$rc") '
     def marker: (.body // "") | split("\n")[0]
       | (capture("^(Reviewed at|Review at|Own review):? \\[?`?(?<sha>[0-9a-f]{7,40})\\b`?(\\]\\([^)]*/commit/(?<full>[0-9a-f]{40})\\b)?")? // {})
       | .sha as $s | if (.full != null and (.full | startswith($s // "-"))) then .full else $s end;
-    ([$ic[], $rv[]] | map(select((.login // "" | ascii_downcase) == $me and .at != null))) as $mine
+    ([$ic[0][], $rv[0][]] | map(select((.login // "" | ascii_downcase) == $me and .at != null))) as $mine
     | ($mine | map(. + {sha: marker}) | map(select(.sha != null)) | sort_by(.at) | last) as $m
     | ($mine | sort_by(.at) | last) as $last
     | ($m.sha // null) as $sha
@@ -189,7 +198,7 @@ while [ "$i" -lt "$n" ]; do
        elif $last != null then "unmarked"
        else "new" end) as $status
     | (($m // $last) | if . == null then null else .at end) as $since
-    | ([$ic[], $rc[], $rv[]]
+    | ([$ic[0][], $rc[0][], $rv[0][]]
        | map(select((.login // "" | ascii_downcase) != $me and (.type // "") != "Bot" and ((.login // "") | endswith("[bot]") | not)))
        | map(select($since == null or .at > $since)) | length) as $replies
     | $pr + {head: $head[0:7], fullhead: $head, marker: ($sha // ""), reviewed: (($sha // "") | .[0:7]), status: $status,

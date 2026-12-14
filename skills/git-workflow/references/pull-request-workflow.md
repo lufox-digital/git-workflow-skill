@@ -1625,8 +1625,8 @@ without regard to case.
 
   `replies` counts comments and reviews by others (bots left out) after your
   marker.
-- **The status rests on a marker you write.** The first line of the review or
-  comment body begins exactly with `Reviewed at <sha>`, `Review at <sha>` or
+- **The status rests on a marker you write.** The first line of a review body or
+  an issue comment (an inline comment on a line does not count) begins exactly with `Reviewed at <sha>`, `Review at <sha>` or
   `Own review <sha>`, where `<sha>` is the head you reviewed in lowercase hex
   (7 to 40 characters), plain, in backticks, or as the text of a link. Put nothing before
   it: no heading, bold or quote. Written as `[<short sha>](.../commit/<full sha>)`
