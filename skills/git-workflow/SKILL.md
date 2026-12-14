@@ -38,7 +38,7 @@ Releases: `github-release`. BLOCKED-PR diagnosis: `github-project`.
 |-----------|-----------------|
 | `references/merge-dependencies.md` | Prerequisite discovery, stacked PR/MR safeguards, GitLab CE discussion gates and native dependencies |
 | `references/commit-conventions.md` | Conventional commits, DCO sign-off |
-| `references/pull-request-workflow.md` | PR merge gate, signed rebase, posting a review with inline suggestions, writing or updating the PR body, merging a stack, sibling PRs that change checks or output |
+| `references/pull-request-workflow.md` | PR merge gate, signed rebase, posting a review with inline suggestions, a recurring review round over outside contributors' PRs, writing or updating the PR body, merging a stack, sibling PRs that change checks or output |
 | `references/ci-cd-integration.md` | CI watching, git mirrors |
 | `references/advanced-git.md` | Rebase (incl. non-interactive `rebase -i`), cherry-pick, bisect, stash, worktrees, reflog, hanging push/fetch (SSH mux), parsing git output in a script (flags that pin diff/log/status output against user config), fetching one branch in a single-branch clone (refspec) |
 | `references/github-releases.md` | → `github-release` skill |
@@ -91,6 +91,8 @@ Before merging: threads resolved, CI green (incl. annotations), rebased, signed,
 ./scripts/pr-merge.sh [-R owner/repo] [PR] [--dry-run|--self-reviewed|--retarget-stacked|--accept-step-failures] [--wait [--interval SEC] [--max-wait SEC] [--request-coderabbit]]
 # Many PRs (`owner/repo N` per line) to merge; stops on any NEXT it does not handle:
 ./scripts/pr-sweep.sh [--interval SEC] [--timeout SEC] [--attention FILE] LISTFILE
+# Outside contributors' open PRs: new, changed since your review, unmarked, unchanged:
+./scripts/external-pr-round.sh --org ORG [--org ORG ...] [--reviewer LOGIN] [--exclude LOGIN [--exclude LOGIN ...]] [--json]
 # Forgejo/Gitea: gate, then merge locally and signed (FORGEJO_URL, FORGEJO_TOKEN):
 ./scripts/forgejo-merge.sh [--remote NAME] [--check-merged] -R owner/repo N
 # What a repository expects, before the first artifact:
