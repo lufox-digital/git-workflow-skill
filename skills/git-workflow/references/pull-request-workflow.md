@@ -37,7 +37,7 @@ classic branch protection, whose review gates like `require_last_push_approval`
 are invisible to the rules endpoint; the same gate set in a *ruleset* is a
 parameter of the `pull_request` rule and needs no admin token), and the output
 ends in a computed `NEXT:` — rebase, fix-ci,
-triage-ci, rerun-ci (every red job never got a runner), resolve-threads, address-comments, request-review, wait, stuck-queue-entry (a merge-queue entry that hangs in `AWAITING_CHECKS` after its queue runs finished green), or merge (with the method
+triage-ci, rerun-ci (every red job never got a runner, or the PR is `UNSTABLE` with no red check because GitHub holds a run as `action_required`), resolve-threads, address-comments, request-review, wait, stuck-queue-entry (a merge-queue entry that hangs in `AWAITING_CHECKS` after its queue runs finished green), or merge (with the method
 this repo actually allows and a warning when a merge queue is active). The
 JSON form carries each unresolved thread's `threadId` *and* `commentId`, which
 is everything needed to reply and resolve without another query.
@@ -3285,9 +3285,10 @@ bottom-up — but two GitHub behaviours break the naive loop:
    is worth preferring when the review order allows it.
 2. **`mergeStateStatus` needs time and only `CLEAN` is trustworthy.** After a
    retarget it cycles through `UNKNOWN`/`BLOCKED`/`UNSTABLE` before settling.
-   `UNSTABLE` means a **non-required** check is failing — decide explicitly
-   whether that is acceptable; a merge gate that requires `CLEAN` treats it
-   as blocked.
+   `UNSTABLE` means a **non-required** check is failing or pending, or a
+   workflow run is held as `action_required` (`merge-gate-watcher.md`) —
+   decide explicitly whether that is acceptable; a merge gate that requires
+   `CLEAN` treats it as blocked.
 
 The robust bottom-up sequence for each child after its parent merged:
 

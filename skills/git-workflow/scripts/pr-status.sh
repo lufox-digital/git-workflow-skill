@@ -142,7 +142,7 @@
 #   requested_reviewers
 #   merge_methods auto_merge_allowed queue_active queue_entry
 #   rulesets rules_fetched required_contexts undispatched unsigned
-#   classic_protection last_push_rulesets awaiting_approval
+#   classic_protection last_push_rulesets awaiting_approval held_runs
 #   next
 #
 # A GitLab merge request emits a subset, plus forge: "gitlab": state mergeable
@@ -1242,19 +1242,30 @@ snapshot() {
   # the runs listing can. Read only when the rollup holds a cancelled row, so
   # the green path keeps its call count. A failed read leaves
   # `fetched: false`, and the cancelled rows keep their re-run advice.
-  local runs='[]' head_runs='null' head_oid rr cross=0 cancelled=0
+  #
+  # And a third: on a same-repository PR a run held as action_required (a bot
+  # review triggered it) keeps the merge state UNSTABLE with every check green
+  # (lufox-digital/t3x-nr-vault#633). Read only for UNSTABLE; `runs` stays
+  # null when that read fails, so the ladder can say so. An answer without a
+  # workflow_runs array on every page is a failed read, not an empty list.
+  local runs='[]' head_runs='null' head_oid rr cross=0 cancelled=0 unstable=0
   [[ "$(jq -r '.data.repository.pullRequest.isCrossRepository // false' <<<"$g")" == "true" ]] && cross=1
   jq -e '[.data.repository.pullRequest.commits.nodes[0].commit.statusCheckRollup.contexts.nodes[]?
           | select(.__typename == "CheckRun" and .conclusion == "CANCELLED")] | length > 0' \
      <<<"$g" >/dev/null 2>&1 && cancelled=1
-  if (( cross || cancelled )); then
+  if (( ! cross )) && [[ "$st2" == "UNSTABLE" ]]; then unstable=1; runs='null'; fi
+  if (( cross || cancelled || unstable )); then
     head_oid=$(jq -r '.data.repository.pullRequest.headRefOid // ""' <<<"$g")
     if [[ -n "$head_oid" ]] && rr=$(gh api --paginate "repos/$REPO/actions/runs?head_sha=$head_oid&per_page=100" 2>/dev/null) \
-       && rr=$(jq -sc '[.[].workflow_runs[]?]' <<<"$rr" 2>/dev/null); then
-      if (( cross )); then
-        runs=$(jq -c '[.[]
-                       | select(.status == "action_required" or .conclusion == "action_required")
-                       | {id: .id, name: .name}]' <<<"$rr") || runs='[]'
+       && rr=$(jq -sc 'if length > 0 and all(.[]; (.workflow_runs | type) == "array")
+                       then [.[].workflow_runs[]] else error("no workflow_runs") end' <<<"$rr" 2>/dev/null); then
+      if (( cross || unstable )); then
+        # unfinished: other runs of the same workflow on this head that are
+        # still going; nothing of that workflow is re-run before they finish.
+        runs=$(jq -c 'def held: .status == "action_required" or .conclusion == "action_required";
+                      . as $all | [.[] | select(held) | . as $h
+                       | {id, name, event, actor: (.triggering_actor.login // .actor.login),
+                          unfinished: [$all[] | select(.workflow_id == $h.workflow_id and .status != "completed" and (held | not)) | .id]}]' <<<"$rr") || { if (( cross )); then runs='[]'; else runs='null'; fi; }
       fi
       if (( cancelled )); then
         head_runs=$(jq -c '{fetched: true,

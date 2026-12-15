@@ -645,9 +645,14 @@
         # SHA, and an unapproved run is not a check run at all: it contributes
         # nothing to the rollup, so the rung below reported `0 pending` and
         # pointed at the review gate while eight required contexts had not
-        # started (#310). Empty on a same-repository PR, where the fetch is
-        # not made.
-        awaiting_approval: $runs,
+        # started (#310). Empty on a same-repository PR: a run held there is
+        # in held_runs.
+        awaiting_approval: (if $p.isCrossRepository == true then $runs else [] end),
+        # Runs held as action_required on the head of an UNSTABLE
+        # same-repository PR. null means "not read": another merge state, a
+        # fork, or a failed read.
+        held_runs: (if $p.isCrossRepository != true and $p.mergeStateStatus == "UNSTABLE"
+                    then $runs else null end),
         classic_protection: (if $prot == null or ($prot | type) != "object"
                              then null
                              else ($prot.required_pull_request_reviews // null
@@ -964,6 +969,10 @@
              | .parameters.code_scanning_tools[]?.tool // ""
              | select(test("codeql"; "i"))] | length) > 0
        and ([$checks[] | .name // "" | select(test("^(CodeQL$|Analyze \\()"))] | length) == 0) as $codeql_fork_gap
+    # Each held run with its event and triggering actor: who triggered it
+    # decides which of the two ways below starts it.
+    | ([$s.held_runs[]? | "\(.name) (event \(.event // "unknown"), triggered by \(.actor // "unknown"))"]
+       | unique | join(", ")) as $held_names
     | .next =
         (if $s.state != "OPEN" then
            {action:"none", why:"PR is \($s.state)"}
@@ -1225,6 +1234,9 @@
                why:("you have \($s.viewer_permission) access to \($s.repo), so review, workflow-run approval and merge belong to its maintainers — nothing left to do on \($s.headOid[0:8]) until one of them answers"
                     + (if (($s.awaiting_approval|length) > 0)
                        then "; \($s.awaiting_approval|length) workflow run(s) await their approval (\([$s.awaiting_approval[].name]|unique|join(", ")))"
+                       else "" end)
+                    + (if (($s.held_runs // [])|length) > 0
+                       then "; run(s) \([$s.held_runs[].id]|map(tostring)|join(", ")) held as action_required keep the PR UNSTABLE and need a maintainer to start them: \($held_names)"
                        else "" end)
                     + (if (($s.checks.not_started_runs|length) > 0)
                        then "; job(s) that never got a runner (\($s.checks.not_started|join(", "))) need a maintainer to re-run run(s) \($s.checks.not_started_runs|map(tostring)|join(", "))"
@@ -1529,8 +1541,32 @@
          # still going: nothing to triage yet, the note says what to re-run.
          elif ($s.mergeState == "UNSTABLE" and ($s.checks.not_started_busy_runs|length) > 0) then
            {action:"wait", why:"UNSTABLE while a run is still going"}
+         # UNSTABLE with nothing red: the rungs above took every red row. A run
+         # GitHub holds as action_required has no check run, so only the runs
+         # listing shows it. Measured for a run a Copilot review triggered on a
+         # same-repository PR: the approve endpoint answered 403, a re-run by
+         # a maintainer cleared it (lufox-digital/t3x-nr-vault#633). GitHub
+         # documents a second origin, a PR created or updated with
+         # GITHUB_TOKEN, whose runs are started from the PR page. Whether a
+         # re-run clears those is not measured, so the sentence names both
+         # ways and there is no rung of its own.
+         elif ($s.mergeState == "UNSTABLE" and ([$s.held_runs[]?.unfinished[]]|length) > 0) then
+           {action:"wait",
+            why:("UNSTABLE with no red check: run(s) \([$s.held_runs[].unfinished[]]|unique|map(tostring)|join(", ")) of the same workflow have not finished"
+                 + " — re-run held run(s) \([$s.held_runs[] | select((.unfinished|length) > 0) | .id]|map(tostring)|join(", ")) after that")}
+         elif ($s.mergeState == "UNSTABLE" and (($s.held_runs // [])|length) > 0) then
+           {action:"rerun-ci",
+            why:("UNSTABLE with no red check: \($s.held_runs|length) workflow run(s) on \($s.headOid[0:8]) held as action_required"
+                 + " — \($held_names). Re-run them."
+                 + " A run queued by github-actions[bot] can need \"Approve workflows to run\" on the pull request page instead"),
+            cmd:([$s.held_runs[] | "gh run rerun \(.id) --repo \($s.repo)"] | join(" && "))}
          elif $s.mergeState == "UNSTABLE" then
-           {action:"triage-ci", why:"UNSTABLE: a non-required check is red; the gate stays shut until it is green or the PR is force-merged"}
+           {action:"triage-ci",
+            why:("UNSTABLE, but no red check is visible"
+                 + (if $s.cross_repository then ""
+                    elif $s.held_runs == null then "; the workflow runs on this head could not be read, so a run held as action_required is not ruled out"
+                    else " and no workflow run on this head is held as action_required" end)
+                 + ". The cause is NOT determined")}
          elif $s.checks.pending > 0 then
            {action:"wait", why:"\($s.checks.pending) check(s) still running (none of them required)"}
          # A not-started row whose run is still going, with no visible pending
