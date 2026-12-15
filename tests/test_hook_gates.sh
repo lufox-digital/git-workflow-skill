@@ -70,7 +70,7 @@ out=$(gate BLOCKED 0 "gh pr merge 163 --repo netresearch/git-workflow-skill --me
 check "a BLOCKED pr is denied" 1 "$(grep -ci 'deny' <<<"$out")"
 
 out=$(gate UNSTABLE 0 "gh pr merge 163 --repo netresearch/git-workflow-skill --merge")
-check "UNSTABLE is denied too — a red non-required check is still red" 1 "$(grep -ci 'deny' <<<"$out")"
+check "UNSTABLE is denied too — only CLEAN passes" 1 "$(grep -ci 'deny' <<<"$out")"
 
 out=$(gate CLEAN 1 "gh pr merge 163 --repo netresearch/git-workflow-skill --merge")
 check "an unresolved thread is denied even when CLEAN" 1 "$(grep -ci 'deny' <<<"$out")"
