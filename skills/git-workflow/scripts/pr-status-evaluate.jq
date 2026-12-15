@@ -1550,6 +1550,10 @@
          # GITHUB_TOKEN, whose runs are started from the PR page. Whether a
          # re-run clears those is not measured, so the sentence names both
          # ways and there is no rung of its own.
+         elif ($s.mergeState == "UNSTABLE" and ([$s.held_runs[]?.unfinished[]]|length) > 0) then
+           {action:"wait",
+            why:("UNSTABLE with no red check: run(s) \([$s.held_runs[].unfinished[]]|unique|map(tostring)|join(", ")) of the same workflow have not finished"
+                 + " — re-run held run(s) \([$s.held_runs[] | select((.unfinished|length) > 0) | .id]|map(tostring)|join(", ")) after that")}
          elif ($s.mergeState == "UNSTABLE" and (($s.held_runs // [])|length) > 0) then
            {action:"rerun-ci",
             why:("UNSTABLE with no red check: \($s.held_runs|length) workflow run(s) on \($s.headOid[0:8]) held as action_required"

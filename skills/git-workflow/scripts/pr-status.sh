@@ -1260,9 +1260,12 @@ snapshot() {
        && rr=$(jq -sc 'if length > 0 and all(.[]; (.workflow_runs | type) == "array")
                        then [.[].workflow_runs[]] else error("no workflow_runs") end' <<<"$rr" 2>/dev/null); then
       if (( cross || unstable )); then
-        runs=$(jq -c '[.[]
-                       | select(.status == "action_required" or .conclusion == "action_required")
-                       | {id, name, event, actor: (.triggering_actor.login // .actor.login)}]' <<<"$rr") || { if (( cross )); then runs='[]'; else runs='null'; fi; }
+        # unfinished: other runs of the same workflow on this head that are
+        # still going; nothing of that workflow is re-run before they finish.
+        runs=$(jq -c 'def held: .status == "action_required" or .conclusion == "action_required";
+                      . as $all | [.[] | select(held) | . as $h
+                       | {id, name, event, actor: (.triggering_actor.login // .actor.login),
+                          unfinished: [$all[] | select(.workflow_id == $h.workflow_id and .status != "completed" and (held | not)) | .id]}]' <<<"$rr") || { if (( cross )); then runs='[]'; else runs='null'; fi; }
       fi
       if (( cancelled )); then
         head_runs=$(jq -c '{fetched: true,

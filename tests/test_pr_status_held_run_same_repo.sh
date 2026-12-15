@@ -116,6 +116,27 @@ check_absent   "why claims no red check"    "check is red" "$(why "$out")"
 check          "held run is in the JSON"    "[46670468415]" "$(jq -c '[.held_runs[]?.id]' <<<"$out")"
 check          "and not offered for approval" "0" "$(jq -r '.awaiting_approval | length' <<<"$out")"
 
+# The newer runs of the same workflow on t3x-nr-vault#621 had completed, and
+# the older held run still kept the PR UNSTABLE until it was re-run.
+NEWER='"workflow_id":7,"run_number":13,"run_attempt":1,"name":"Dependency merge evaluation (observe)","event":"pull_request_review"'
+echo "case: a newer run of the same workflow has completed — the held run is still re-run"
+stub false UNSTABLE SUCCESS "{\"workflow_runs\":[{\"id\":500,$NEWER,\"status\":\"completed\",\"conclusion\":\"skipped\"},$HELD]}"
+out=$(json)
+check          "NEXT re-runs the held run"  "rerun-ci" "$(action "$out")"
+check          "cmd names the held run"     "gh run rerun 46670468415 --repo o/r" "$(cmd "$out")"
+
+echo "case: a newer run of the same workflow is queued — wait, no re-run"
+stub false UNSTABLE SUCCESS "{\"workflow_runs\":[{\"id\":500,$NEWER,\"status\":\"queued\",\"conclusion\":null},$HELD]}"
+out=$(json)
+check          "NEXT is wait"               "wait" "$(action "$out")"
+check_contains "why names both runs"        "run(s) 500 of the same workflow have not finished — re-run held run(s) 46670468415 after that" "$(why "$out")"
+check          "no command"                 "" "$(cmd "$out")"
+
+echo "case: an unfinished run of another workflow does not hold the re-run back"
+stub false UNSTABLE SUCCESS "{\"workflow_runs\":[{\"id\":501,\"workflow_id\":8,\"name\":\"Tests\",\"event\":\"pull_request\",\"status\":\"queued\",\"conclusion\":null},$HELD]}"
+out=$(json)
+check          "NEXT re-runs the held run"  "rerun-ci" "$(action "$out")"
+
 echo "case: same repository, UNSTABLE, neither a red check nor a held run"
 stub false UNSTABLE SUCCESS "{\"workflow_runs\":[$GREEN]}"
 out=$(json)
