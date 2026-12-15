@@ -43,10 +43,11 @@ check_absent() { # check_absent <name> <needle> <haystack>
 
 # Run 46670468415 as it stood on t3x-nr-vault#621 before the re-run (attempt 1),
 # beside one green run.
-HELD='{"id":46670468415,"workflow_id":7,"run_number":12,"run_attempt":1,"name":"Dependency merge evaluation (observe)","event":"pull_request_review","status":"completed","conclusion":"action_required"}'
+HELD='{"id":46670468415,"workflow_id":7,"run_number":12,"run_attempt":1,"name":"Dependency merge evaluation (observe)","event":"pull_request_review","status":"completed","conclusion":"action_required","actor":{"login":"Copilot"},"triggering_actor":{"login":"Copilot"}}'
 GREEN='{"id":333,"workflow_id":8,"run_number":40,"run_attempt":1,"name":"Tests","event":"pull_request","status":"completed","conclusion":"success"}'
 
 # stub <cross> <mergeStateStatus> <check conclusion> <runs JSON | FAIL>
+# PERM: viewerPermission (WRITE unless set).
 stub() {
     printf '%s\n' "$4" > "$STUB_DIR/runs.json"
     : > "$STUB_DIR/calls"
@@ -66,14 +67,14 @@ done
 cat "$STUB_DIR/graphql.json"
 STUB
     chmod +x "$STUB_DIR/gh"
-    python3 - "$STUB_DIR/graphql.json" "$1" "$2" "$3" <<'PY'
+    python3 - "$STUB_DIR/graphql.json" "$1" "$2" "$3" "${PERM:-WRITE}" <<'PY'
 import json, sys
-out, cross, merge_state, conclusion = sys.argv[1:]
+out, cross, merge_state, conclusion, perm = sys.argv[1:]
 head = "21910143c28ac4b2b73d40308b80eeb2d04c8089"
 json.dump({"data": {
     "viewer": {"login": "cybot"},
     "repository": {
-        "nameWithOwner": "o/r",
+        "nameWithOwner": "o/r", "viewerPermission": perm,
         "mergeCommitAllowed": True, "rebaseMergeAllowed": False, "squashMergeAllowed": False,
         "pullRequest": {
             "number": 621, "title": "t", "state": "OPEN", "isDraft": False,
@@ -107,7 +108,10 @@ out=$(json)
 check          "no failing check in the fixture" "0" "$(jq -r '.checks.failing | length' <<<"$out")"
 check          "NEXT re-runs the held run"  "rerun-ci" "$(action "$out")"
 check          "cmd is the re-run, for the held run only" "gh run rerun 46670468415 --repo o/r" "$(cmd "$out")"
-check_contains "why names the workflow"     "Dependency merge evaluation (observe)" "$(why "$out")"
+check_contains "why names the workflow, its event and who triggered it" \
+    "Dependency merge evaluation (observe) (event pull_request_review, triggered by Copilot)" "$(why "$out")"
+check_contains "why names the other way for the Actions bot" "queued by github-actions[bot] can need" "$(why "$out")"
+check_absent   "why claims no refused approval" "403" "$(why "$out")"
 check_absent   "why claims no red check"    "check is red" "$(why "$out")"
 check          "held run is in the JSON"    "[46670468415]" "$(jq -c '[.held_runs[]?.id]' <<<"$out")"
 check          "and not offered for approval" "0" "$(jq -r '.awaiting_approval | length' <<<"$out")"
@@ -129,6 +133,28 @@ check          "held_runs is null"          "null" "$(jq -c '.held_runs' <<<"$ou
 check_contains "why says the read failed"   "could not be read" "$(why "$out")"
 check_absent   "why claims no red check"    "check is red" "$(why "$out")"
 
+for body in '' '{"workflow_runs":null}' '{"message":"x"}'; do
+    echo "case: the runs answer is '$body' — not read, not 'none held'"
+    stub false UNSTABLE SUCCESS "$body"
+    out=$(json)
+    check          "held_runs is null"          "null" "$(jq -c '.held_runs' <<<"$out")"
+    check_contains "why says the read failed"   "could not be read" "$(why "$out")"
+done
+
+echo "case: READ access — handed-over names the held run, without a command"
+PERM=READ stub false UNSTABLE SUCCESS "{\"workflow_runs\":[$HELD,$GREEN]}"
+out=$(json)
+check          "NEXT is handed-over"        "handed-over" "$(action "$out")"
+check_contains "why names the held run"     "run(s) 46670468415 held as action_required" "$(why "$out")"
+check_contains "and who triggered it"       "triggered by Copilot" "$(why "$out")"
+check          "no command"                 "" "$(cmd "$out")"
+
+echo "case: READ access, nothing held — handed-over claims no held run"
+PERM=READ stub false UNSTABLE SUCCESS "{\"workflow_runs\":[$GREEN]}"
+out=$(json)
+check          "NEXT is handed-over"        "handed-over" "$(action "$out")"
+check_absent   "why names no held run"      "held as action_required" "$(why "$out")"
+
 echo "case: a really red non-required check keeps triage-ci"
 stub false UNSTABLE FAILURE "{\"workflow_runs\":[$HELD]}"
 out=$(json)
@@ -140,6 +166,7 @@ stub false CLEAN SUCCESS "{\"workflow_runs\":[$HELD]}"
 out=$(json)
 check          "NEXT is merge"              "merge" "$(action "$out")"
 check          "no call to actions/runs"    "0" "$(wc -l < "$STUB_DIR/calls" | tr -d ' ')"
+check          "held_runs is null, not read" "null" "$(jq -c '.held_runs' <<<"$out")"
 
 echo "case: fork, UNSTABLE, held run — still the approval, not a re-run"
 stub true UNSTABLE SUCCESS "{\"workflow_runs\":[$HELD,$GREEN]}"
@@ -147,5 +174,16 @@ out=$(json)
 check          "NEXT is approve-workflow-runs" "approve-workflow-runs" "$(action "$out")"
 check          "cmd approves the run" "gh api -X POST repos/o/r/actions/runs/46670468415/approve" "$(cmd "$out")"
 check          "held_runs stays null on a fork" "null" "$(jq -c '.held_runs' <<<"$out")"
+
+echo "case: fork, UNSTABLE, nothing held — the text makes no claim about held runs"
+stub true UNSTABLE SUCCESS "{\"workflow_runs\":[$GREEN]}"
+out=$(json)
+check          "NEXT is triage-ci"          "triage-ci" "$(action "$out")"
+check          "why is the bare statement"  "UNSTABLE, but no red check is visible. The cause is NOT determined" "$(why "$out")"
+
+echo "case: fork, UNSTABLE, the runs cannot be read — an empty list, as before"
+stub true UNSTABLE SUCCESS FAIL
+out=$(json)
+check          "awaiting_approval is a list" "[]" "$(jq -c '.awaiting_approval' <<<"$out")"
 
 exit "$fail"

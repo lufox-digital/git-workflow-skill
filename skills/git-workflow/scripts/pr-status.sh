@@ -1246,7 +1246,8 @@ snapshot() {
   # And a third: on a same-repository PR a run held as action_required (a bot
   # review triggered it) keeps the merge state UNSTABLE with every check green
   # (lufox-digital/t3x-nr-vault#633). Read only for UNSTABLE; `runs` stays
-  # null when that read fails, so the ladder can say so.
+  # null when that read fails, so the ladder can say so. An answer without a
+  # workflow_runs array on every page is a failed read, not an empty list.
   local runs='[]' head_runs='null' head_oid rr cross=0 cancelled=0 unstable=0
   [[ "$(jq -r '.data.repository.pullRequest.isCrossRepository // false' <<<"$g")" == "true" ]] && cross=1
   jq -e '[.data.repository.pullRequest.commits.nodes[0].commit.statusCheckRollup.contexts.nodes[]?
@@ -1256,11 +1257,12 @@ snapshot() {
   if (( cross || cancelled || unstable )); then
     head_oid=$(jq -r '.data.repository.pullRequest.headRefOid // ""' <<<"$g")
     if [[ -n "$head_oid" ]] && rr=$(gh api --paginate "repos/$REPO/actions/runs?head_sha=$head_oid&per_page=100" 2>/dev/null) \
-       && rr=$(jq -sc '[.[].workflow_runs[]?]' <<<"$rr" 2>/dev/null); then
+       && rr=$(jq -sc 'if length > 0 and all(.[]; (.workflow_runs | type) == "array")
+                       then [.[].workflow_runs[]] else error("no workflow_runs") end' <<<"$rr" 2>/dev/null); then
       if (( cross || unstable )); then
         runs=$(jq -c '[.[]
                        | select(.status == "action_required" or .conclusion == "action_required")
-                       | {id: .id, name: .name}]' <<<"$rr") || { if (( cross )); then runs='[]'; else runs='null'; fi; }
+                       | {id, name, event, actor: (.triggering_actor.login // .actor.login)}]' <<<"$rr") || { if (( cross )); then runs='[]'; else runs='null'; fi; }
       fi
       if (( cancelled )); then
         head_runs=$(jq -c '{fetched: true,
