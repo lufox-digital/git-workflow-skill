@@ -1343,6 +1343,92 @@ a collector PR — `branch -D` loses nothing of value. (Observed 2026-09-24 on
 netresearch/t3x-nr-llm: two branches of closed PRs whose content had landed via
 a collector PR; the trees differed only in `CHANGELOG.md` and the ADR index.)
 
+### Deleting a Whole Local Repository
+
+Deleting the directory of a bare layout deletes every branch, stash and
+worktree in it at once, so "the default branch is pushed" answers the wrong
+question. Measure first whether it is worth doing: `du -xsh ~/* ~/.[!.]*`. In
+one cleanup the projects held 35 GB and the download caches of npm, Go and pip
+53 GB, which `npm cache clean --force`, `go clean -modcache` and
+`pip cache purge` free without any of the checks below.
+
+**1. Commits that exist only here.** Remote-tracking refs are stale or missing
+in many bare clones, so read the remote into private refs and compare against
+those:
+
+```bash
+local_only() { # local_only <repo>: branches, tags, notes, detached worktrees, stashes not on origin
+  local R="${1:?repository path}" ref n sha wt   # git -C "" would read the current directory
+  # --refmap= ignores remote.origin.fetch: in a mirror clone the fetch would
+  # otherwise overwrite the local branches it is meant to inspect. --prune drops
+  # what an earlier run saw and origin has deleted since.
+  git -C "$R" fetch -q --prune --refmap= --no-tags --no-write-fetch-head origin \
+    '+refs/heads/*:refs/cleanup/h/*' '+refs/tags/*:refs/cleanup/t/*' || {
+    echo "origin could not be read: keep the repository"; return 1; }
+  git -C "$R" for-each-ref --format='%(refname)' | while read -r ref; do
+    case "$ref" in
+      refs/cleanup/*|refs/remotes/*) ;;
+      refs/tags/*)
+        [ "$(git -C "$R" rev-parse "$ref")" = \
+          "$(git -C "$R" rev-parse -q --verify "refs/cleanup/t/${ref#refs/tags/}")" ] ||
+          echo "tag not on origin: ${ref#refs/tags/}" ;;
+      *)
+        n=$(git -C "$R" rev-list --count "$ref" --not --glob='refs/cleanup/*') || n=unreadable
+        [ "$n" = 0 ] || echo "$n commit(s) only here: $ref" ;;
+    esac
+  done
+  # From the list, not from the worktree: its directory may have been moved.
+  git -C "$R" worktree list --porcelain |
+    awk '/^worktree /{w=substr($0,10)} /^HEAD /{h=$2} /^detached$/{print h, w}' |
+    while read -r sha wt; do
+      n=$(git -C "$R" rev-list --count "$sha" --not --branches --glob='refs/cleanup/*') || n=unreadable
+      [ "$n" = 0 ] || echo "$n commit(s) only here: detached HEAD $sha of $wt"
+    done
+  # The loop names refs/stash; this lists its entries. `git stash list` refuses
+  # to run in a bare repository.
+  if git -C "$R" rev-parse -q --verify refs/stash >/dev/null; then
+    git -C "$R" log -g --format='%gd %gs' refs/stash
+  fi
+}
+local_only "$REPO"
+```
+
+It does not see two things: a commit that only the reflog still holds, for
+example after `git reset --hard`, and a remote-tracking branch whose branch on
+origin is gone (`git branch -r`), which was pushed once.
+
+A branch it names is not lost work yet: a squash or rebase merge leaves the
+original commits behind. Settle each one by its pull request, as in the section
+above, or by commit: `gh api repos/$R/commits/$SHA/pulls`,
+`glab api projects/$P/repository/commits/$SHA/merge_requests`. Do not settle it
+with `git cherry` alone, which skips merge commits. The branch of a closed,
+unmerged pull request and a commit without any pull request are for the owner to
+decide.
+
+**2. Files that git does not report.** `git status` is silent about ignored
+files, and a `.env` or a database dump is usually ignored. Read
+`git -C <worktree> status --short --ignored --untracked-files=normal` for every
+worktree (`status.showUntrackedFiles=no` hides both kinds otherwise), finish or
+abort a rebase it reports, and separate what a build recreates (`vendor`,
+`node_modules`) from what it does not. Then look beside the worktrees: files next
+to `.bare`, and nested repositories (`find <dir> -name .git -o -name .bare`),
+which need step 1 of their own. A deinitialized submodule has no `.git` file
+left; its commits are in `modules/` inside the repository.
+
+**3. Who still uses the directory.** Linked worktrees elsewhere
+(`git worktree list`), processes whose working directory is inside it
+(`ls -l /proc/[0-9]*/cwd`), and containers that mount it, stopped ones included
+(`docker inspect`, `.Mounts`).
+
+**4. Keep a way back.** Write name and `git remote get-url origin` of each
+repository to a list outside the deleted tree before the first `rm`.
+
+Where the repository stays and only worktrees go, `git worktree remove` keeps
+the branch and with it every commit. A detached HEAD has no branch: give a
+commit that step 1 names there one first (`git branch <name> <sha>`), because
+the removal succeeds without a warning. Afterwards drop the private refs:
+`git for-each-ref --format='delete %(refname)' refs/cleanup | git update-ref --stdin`.
+
 ### Sync the Base Before Branching (Stale-Base Trap)
 
 A per-branch worktree layout makes it easy to branch from a checkout that is
