@@ -8,6 +8,7 @@
 #   - "A worktree containing submodules needs --force"
 #   - "Consolidating a plain clone into the bare layout"
 #   - "Driving `rebase -i` Without an Editor"
+#   - "Deleting a Whole Local Repository"
 #
 # Three review rounds found the same defect class each time: a recipe that was
 # reasoned about at the edited line and never run end to end, from the cwd and
@@ -496,7 +497,7 @@ new_refs() {
   # the whole dry-run. Porcelain output ends in "Done" once every ref was
   # evaluated, so its absence is the failure.
   out=$(git -C "$proj5/.bare" push --dry-run --porcelain "$@" 2>/dev/null)
-  if ! printf '%s\n' "$out" | grep -qx 'Done'; then echo "push failed"; return; fi
+  if ! grep -qx 'Done' <<<"$out"; then echo "push failed"; return; fi
   printf '%s\n' "$out" | grep -c '^\*' || true
 }
 # Positive control: the probe does see a ref the remote lacks.
@@ -630,9 +631,71 @@ check "the guarded exec leaves exactly one sign-off per commit" "1 1 " "$(sobs)"
 try "and leaves the tree unchanged" git diff --quiet "$signed" HEAD
 check "ORIG_HEAD names the pre-rebase tip" "$signed" "$(git rev-parse ORIG_HEAD)"
 
+# --------------------------------------------------------------------------
+printf '\n== deleting a whole local repository\n'
+# --------------------------------------------------------------------------
+proj="$TMP/del"; mkdir -p "$proj"; cd "$proj" || exit 1
+git init -q --bare origin.git
+git clone -q origin.git seed 2>/dev/null
+git -C seed commit -q --allow-empty -m base
+git -C seed push -q origin main
+git clone -q --bare origin.git repo/.bare          # no remote-tracking refs, as in the field
+git -C repo/.bare worktree add -q ../main main
+git -C repo/.bare worktree add -q -b pushed ../pushed main
+git -C repo/pushed commit -q --allow-empty -m pushed
+git -C repo/pushed push -q origin pushed
+# The function comes from the document, so the two cannot drift apart.
+eval "$(sed -n '/^local_only() {/,/^}/p' "$DOC")"
+check "a repository whose branches are on origin reports nothing" "" "$(local_only "$proj/repo/.bare")"
+
+git -C repo/.bare worktree add -q -b mine ../mine main
+git -C repo/mine commit -q --allow-empty -m mine
+check "an unpushed branch is named with its count" "1 commit(s) only here: refs/heads/mine" \
+  "$(local_only "$proj/repo/.bare")"
+git -C repo/mine checkout -q --detach
+git -C repo/mine commit -q --allow-empty -m detached
+git -C repo/.bare update-ref refs/heads/mine main
+want="2 commit(s) only here: detached HEAD $(git -C repo/mine rev-parse HEAD) of $proj/repo/mine"
+check "commits on a detached HEAD are named" "$want" "$(local_only "$proj/repo/.bare")"
+mv repo/mine repo/moved
+check "also when the worktree directory was moved" "$want" "$(local_only "$proj/repo/.bare")"
+mv repo/moved repo/mine
+git -C repo/mine checkout -q mine
+git -C repo/.bare tag -m note annotated main 2>/dev/null ||
+  git -C repo/.bare -c tag.gpgsign=false tag -a -m note annotated main
+check "an annotated tag on a pushed commit is named" "tag not on origin: annotated" \
+  "$(local_only "$proj/repo/.bare")"
+git -C repo/.bare tag -d annotated >/dev/null
+git -C repo/.bare notes add -m remark main
+check "notes are named" "1 commit(s) only here: refs/notes/commits" "$(local_only "$proj/repo/.bare")"
+git -C repo/.bare update-ref -d refs/notes/commits
+git -C seed push -q origin --delete pushed
+check "a branch deleted on origin since the last run is named" "1 commit(s) only here: refs/heads/pushed" \
+  "$(local_only "$proj/repo/.bare")"
+git -C repo/pushed push -q origin pushed
+git clone -q --mirror origin.git mirror
+git -C mirror worktree add -q ../mirror-wt pushed
+git -C mirror-wt commit -q --allow-empty -m local
+git -C mirror worktree remove ../mirror-wt
+tip=$(git -C mirror rev-parse pushed)
+check "a mirror clone: the local commit is named" "1 commit(s) only here: refs/heads/pushed" \
+  "$(local_only "$proj/mirror")"
+check "and the fetch leaves the branch alone" "$tip" "$(git -C mirror rev-parse pushed)"
+echo x > repo/mine/f && git -C repo/mine add f && git -C repo/mine stash push -q -m kept
+check "a stash is named" "1" "$(local_only "$proj/repo/.bare" | grep -c 'kept')"
+git clone -q --mirror repo/.bare copy && git -C copy remote set-url origin "$proj/origin.git"
+check "a stash without a reflog is named" "1" "$(local_only "$proj/copy" | grep -c 'only here: refs/stash$')"
+if (cd repo/.bare && local_only "") >/dev/null 2>&1; then rc=accepted; else rc=refused; fi
+check "an empty path is refused" "refused" "$rc"
+git -C repo/.bare for-each-ref --format='delete %(refname)' refs/cleanup | git -C repo/.bare update-ref --stdin
+check "the private refs are gone afterwards" "" "$(git -C repo/.bare for-each-ref refs/cleanup)"
+git -C repo/.bare remote set-url origin "$proj/gone.git"
+out=$(local_only "$proj/repo/.bare" 2>/dev/null); rc=$?
+check "an unreadable origin never reads as clean" "1 origin could not be read: keep the repository" "$rc $out"
+
 # The suite must notice when an assertion stops running at all — the failure
 # mode that `cmd && pass` used to produce silently.
-check "every assertion ran" "92" "$ran"
+check "every assertion ran" "106" "$ran"
 
 printf '\n---- assertions: %s, failures: %s\n' "$ran" "$failures"
 [ "$failures" -eq 0 ]

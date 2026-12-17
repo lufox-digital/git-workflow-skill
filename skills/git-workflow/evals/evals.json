@@ -1635,5 +1635,34 @@
         "Do not use fj pr merge or the merge button. Run scripts/forgejo-merge.sh -R owner/repo 12; it gates, merges signed and pushes. If the PR stays open right after the push, that means Autodetect manual merge is off."
       ]
     }
+  },
+  {
+    "name": "delete-local-repository-checks-more-than-main",
+    "prompt": "My disk is full. Remove the old project ~/p/shop, a bare clone in .bare with a few worktrees; main is pushed. What do you check before the rm?",
+    "assertions": [
+      {
+        "type": "content",
+        "pattern": "(?i)(every|all|each|other).{0,40}branch"
+      },
+      {
+        "type": "content",
+        "pattern": "(?i)stash"
+      },
+      {
+        "type": "content",
+        "pattern": "(?i)(--ignored|ignored files|\\.env)"
+      },
+      {
+        "type": "content",
+        "pattern": "(?i)(container|process|/proc|docker)"
+      }
+    ],
+    "samples": {
+      "passing": "That main is pushed says nothing about the other branches. Fetch the remote heads into private refs and list for every branch, detached worktree and stash the commits that origin lacks; settle those by their pull request. Then read git status --ignored in every worktree for a .env or a dump, look for files beside .bare, and check that no process or container uses the directory. Write down the clone URL, then delete.",
+      "failing": [
+        "main is pushed, so rm -rf ~/p/shop is safe.",
+        "Run git status in main; if it is clean, delete the directory."
+      ]
+    }
   }
 ]
