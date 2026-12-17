@@ -1664,5 +1664,34 @@
         "Run git status in main; if it is clean, delete the directory."
       ]
     }
+  },
+  {
+    "name": "gitlab-open-threads-are-listed-with-their-text",
+    "prompt": "I have to answer the review on merge request 7 of gitlab.example.com/group/sub/project. Which threads are still open, and what do they say? Give me the command.",
+    "assertions": [
+      {
+        "type": "content",
+        "pattern": "pr-status\\.sh"
+      },
+      {
+        "type": "content",
+        "pattern": "-R\\s+gitlab\\.example\\.com/group/sub/project\\s+7"
+      },
+      {
+        "type": "content",
+        "pattern": "--threads"
+      },
+      {
+        "type": "must_not",
+        "pattern": "(?i)--threads.{0,60}(GitHub only|only (works|reads) (on|for|from)? ?GitHub)"
+      }
+    ],
+    "samples": {
+      "passing": "Run scripts/pr-status.sh -R gitlab.example.com/group/sub/project 7 --threads. It prints one block per unresolved thread with the discussion id, path:line, author and text. Reply into the discussion by that id and resolve it.",
+      "failing": [
+        "--threads is GitHub only, so read the merge request in the browser.",
+        "Run gh pr view 7 --comments and look for open threads."
+      ]
+    }
   }
 ]

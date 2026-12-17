@@ -17,7 +17,7 @@ resolution, and merge-queue handling. Then execute, in order:
 **Check the forge before step 0.** Every command below is GitHub — `gh`, GraphQL
 review threads, `mergeStateStatus`, rulesets, merge queue. For a **GitLab merge
 request**, `pr-status.sh -R host.example.com/group/project <iid>` reads the gate
-through `glab` (also with `--json` and `--watch`) and prints the `glab` merge
+through `glab` (also with `--json`, `--watch` and `--threads`) and prints the `glab` merge
 command on `NEXT: merge`; `pr-merge.sh` and `pr-sweep.sh` are GitHub-only and
 refuse it. Thread replies and the rest of the gate are in
 `references/pull-request-workflow.md` § *GitLab: the same gate with `glab`*. Steps

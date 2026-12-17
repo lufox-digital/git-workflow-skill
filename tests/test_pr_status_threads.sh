@@ -242,8 +242,6 @@ rc=0; PATH="$STUB_DIR:$PATH" bash "$SCRIPT" -R o/r 7 --threads --watch >/dev/nul
 check "--threads --watch exits 2" "2" "$rc"
 rc=0; PATH="$STUB_DIR:$PATH" bash "$SCRIPT" -R o/r 7 --threads --json >/dev/null 2>&1 || rc=$?
 check "--threads --json exits 2" "2" "$rc"
-rc=0; PATH="$STUB_DIR:$PATH" bash "$SCRIPT" -R gitlab.example.com/g/p 7 --threads >/dev/null 2>&1 || rc=$?
-check "--threads on a GitLab project exits 2" "2" "$rc"
 
 echo "case 8: control characters in a comment, an author login and a path are removed"
 reset_pages

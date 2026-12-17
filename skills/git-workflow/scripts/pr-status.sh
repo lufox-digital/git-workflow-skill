@@ -47,8 +47,9 @@
 #                                     # stuck-queue-entry (default 15, or
 #                                     # PR_STATUS_STUCK_AFTER_MINUTES)
 #   pr-status.sh --threads            # list every UNRESOLVED review thread
-#                                     # (GitHub only): thread id, path:line,
-#                                     # author, severity label, finding text
+#                                     # (GitHub or GitLab): thread id,
+#                                     # path:line, author, severity label,
+#                                     # finding text
 #
 # --threads prints one block per unresolved thread and nothing else: the id
 # that resolveReviewThread takes, path:line (the original line for an outdated
@@ -59,7 +60,10 @@
 # blank lines removed. Control characters other than tab and newline are
 # dropped from the text, path, id and login, so an escape sequence in a
 # comment cannot reach the terminal. It reads the threads with their own paginated query,
-# so a pull request with more than 100 threads is listed whole. Zero threads
+# so a pull request with more than 100 threads is listed whole. On GitLab the
+# id is the discussion id, which the discussions endpoint takes to reply and to
+# resolve; path and line are those of the new side, or of the old side for a
+# removed line, and no thread is marked outdated, because GitLab does not say so. Zero threads
 # prints "0 unresolved threads" and exits 0; a failed read exits 2 and prints
 # no count. It does not combine with --watch or --json.
 #
@@ -315,9 +319,6 @@ case "$REPO" in
     esac ;;
   *) ;;
 esac
-if [ "$FORGE" = "gitlab" ] && [ "$THREADS" = "1" ]; then
-  die "--threads reads GitHub review threads only; $REPO is a GitLab project"
-fi
 if [ "$FORGE" = "gitlab" ]; then
   command -v glab >/dev/null || die "glab not found; it reads the GitLab merge request $REPO"
 else
@@ -769,11 +770,38 @@ complete_threads() {
   printf '%s\n' "$g"
 }
 
+# The GitLab counterpart: discussions with an unresolved resolvable note, the
+# same selection pr-status-gitlab.jq counts, in the shape render_threads reads.
+# glab prints one array per page. No output, or a page that is not a list of
+# discussions, is a failed read, never an empty list.
+list_threads_gitlab() {
+  local enc out all
+  enc=$(printf '%s' "$FORGE_PROJECT" | jq -sRr @uri)
+  out=$(gl --paginate "projects/$enc/merge_requests/$PR/discussions?per_page=100") || return 1
+  all=$(jq -ces 'select(all(.[]; type == "array")) | add
+    | select(all(.[]; (.id | type == "string") and (.notes | type == "array")))
+    | [.[] | select(.individual_note | not)
+       | select(any(.notes[]; .resolvable == true and .resolved == false))
+       | .notes[0] as $n | ($n.position // {}) as $p
+       | {id, isResolved: false, isOutdated: false,
+          # Path and line from the same side: a renamed file has two paths.
+          path: (if $p.new_line == null and $p.old_line != null then $p.old_path else $p.new_path // $p.old_path end),
+          line: ($p.new_line // $p.old_line),
+          comments: {nodes: [{author: {login: $n.author.username}, body: $n.body}]}}]
+    ' <<<"$out" 2>/dev/null) || {
+    printf 'pr-status: unexpected discussions response for %s!%s\n' "$REPO" "$PR" >&2
+    return 1
+  }
+  printf '%s\n' "$all" | render_threads
+}
+
 # Nested <details> blocks are removed innermost first until nothing changes;
 # a single non-greedy pass would stop at the first </details> and leave the
 # tail of the outer block behind.
 render_threads() {
-  jq -r --arg repo "$REPO" --arg pr "$PR" '
+  local sep='#'
+  [ "$FORGE" = "github" ] || sep='!'
+  jq -r --arg ref "$REPO$sep$PR" '
     def fixpoint(f): (f) as $n | if $n == . then . else $n | fixpoint(f) end;
     # C0 and C1 control characters except tab and newline: a comment, path or
     # login carrying an escape sequence must not reach the terminal.
@@ -792,8 +820,8 @@ render_threads() {
       | [match("(?:\\*\\*|\\*|_)[^*_\n]*?\\b(Critical|Major|Minor|Nitpick|Trivial)(?:\\*\\*|\\*|_)"; "g")
          | .captures[0].string] | .[0];
     [.[] | select(.isResolved == false)] as $u
-    | if ($u | length) == 0 then "0 unresolved threads on \($repo)#\($pr)"
-      else "\($u | length) unresolved thread(s) on \($repo)#\($pr)",
+    | if ($u | length) == 0 then "0 unresolved threads on \($ref)"
+      else "\($u | length) unresolved thread(s) on \($ref)",
         ($u[] | (.comments.nodes[0] // {}) as $c
           | (($c.body // "") | clean | strip) as $text
           | ($text | severity) as $sev
@@ -1363,8 +1391,10 @@ emit() {
 # --threads is a listing, not a gate read: it never reaches the ladder. Checked
 # here in the main shell, because `die` inside $( ) only ends the subshell.
 if [ "$THREADS" = "1" ]; then
-  if ! t=$(list_threads) || [ -z "$t" ]; then
-    die "could not read the review threads of ${REPO}#${PR}; cause on stderr above"
+  lister=list_threads; sep='#'
+  [ "$FORGE" = "github" ] || { lister=list_threads_gitlab; sep='!'; }
+  if ! t=$("$lister") || [ -z "$t" ]; then
+    die "could not read the review threads of ${REPO}${sep}${PR}; cause on stderr above"
   fi
   printf '%s\n' "$t"
   exit 0
