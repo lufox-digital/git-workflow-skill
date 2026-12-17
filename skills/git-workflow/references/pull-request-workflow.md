@@ -42,7 +42,8 @@ this repo actually allows and a warning when a merge queue is active). The
 JSON form carries each unresolved thread's `threadId` *and* `commentId`, which
 is everything needed to reply and resolve without another query.
 
-To read what those threads say, use `--threads` (GitHub only). It prints one
+To read what those threads say, use `--threads`. On a GitLab merge request
+(`-R host/group/project <iid>`) the id is the discussion id. It prints one
 block per unresolved thread: the thread id, `path:line` (the original line
 for an outdated thread), the author, the severity label when the first lines
 of the comment carry one in bold or italics (CodeRabbit's `Critical`, `Major`,
@@ -4385,7 +4386,9 @@ cross-check before rebasing anything.
 
 ### Replying to and resolving a thread
 
-Reply *into* the thread, never as a new top-level comment, then resolve and
+`pr-status.sh -R <host>/<group>/<project> <iid> --threads` lists every
+unresolved thread with its discussion id, `path:line`, author and text. Reply
+*into* the thread, never as a new top-level comment, then resolve and
 verify — the same discipline as the GitHub GraphQL flow:
 
 ```bash
