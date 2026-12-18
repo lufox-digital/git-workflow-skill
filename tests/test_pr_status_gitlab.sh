@@ -53,6 +53,7 @@ case "\$path" in
   projects/group%2Fsub%2Fproject/pipelines/*/jobs) cat "$FX/jobs.json" ;;
   projects/42/pipelines/*/jobs) cat "$FX/jobs.json" ;;
   projects/group%2Fsub%2Fproject/repository/commits/*) cat "$FX/commit.json" ;;
+  projects/group%2Fsub%2Fproject/repository/compare) [ -f "$FX/compare.json" ] || exit 1; cat "$FX/compare.json" ;;
   user) echo '{"username":"viewer"}' ;;
   *) echo "glab stub: unknown path \$path" >&2; exit 1 ;;
 esac
@@ -81,6 +82,7 @@ JSON
   echo '[{"id": "d1", "individual_note": true, "notes": [{"resolvable": false}]}]' > "$FX/discussions.1.json"
   echo '{"merge_method": "merge", "squash_option": "default_on"}' > "$FX/project.json"
   echo '[{"name": "test", "status": "success", "allow_failure": false}]' > "$FX/jobs.json"
+  echo '{"commits": []}' > "$FX/compare.json"
   : > "$WORK/glab.log"; : > "$WORK/gh.log"
 }
 mr_set() { jq "$1" "$FX/mr.json" > "$FX/mr.tmp" && mv "$FX/mr.tmp" "$FX/mr.json"; }
@@ -263,6 +265,33 @@ check "still merge" "merge" "$(jq -r .next.action <<<"$out")"
 check "no setting note" "0" "$(jq -r .next.note <<<"$out" | grep -c "merge_method=")"
 echo '{"merge_method": "rebase_merge"}' > "$FX/project.json"
 says  "a missing squash_option is named unset" "squash_option=unset" "$(run --json | jq -r .next.note)"
+
+echo "case 19: a draft behind its target on a rebase_merge project — ready, with the rebase named"
+# GitLab reports need_rebase only after the draft flag is gone, so before this
+# case a draft read said ready and the merge after it was refused.
+fixture draft_status none; mr_set '.draft = true'
+echo '{"merge_method": "rebase_merge", "squash_option": "never"}' > "$FX/project.json"
+echo '{"commits": [{"id": "c1"}, {"id": "c2"}]}' > "$FX/compare.json"
+out=$(run --json)
+check "action"            "ready" "$(jq -r .next.action <<<"$out")"
+check "behind_by"         "2"     "$(jq -r .behind_by <<<"$out")"
+says  "note names the distance" "2 commit(s) behind main" "$(jq -r .next.note <<<"$out")"
+says  "note carries the rebase" "glab mr rebase 7 --repo https://gitlab.example.com/group/sub/project" "$(jq -r .next.note <<<"$out")"
+says  "compare asks from the head to the target" "repository/compare?from=$HEAD&to=main&straight=false" "$(cat "$WORK/glab.log")"
+says  "prose shows the distance" "behind      : 2 commit(s) of main are not in the head" "$(run)"
+echo '{"commits": []}' > "$FX/compare.json"
+out=$(run --json)
+check "up to date: no note" "null" "$(jq -r .next.note <<<"$out")"
+check "up to date: behind_by 0" "0" "$(jq -r .behind_by <<<"$out")"
+rm -f "$FX/compare.json"
+out=$(run --json)
+check "unreadable distance stays null" "null" "$(jq -r .behind_by <<<"$out")"
+check "unreadable distance: still ready" "ready" "$(jq -r .next.action <<<"$out")"
+echo '{"merge_method": "merge", "squash_option": "never"}' > "$FX/project.json"
+: > "$WORK/glab.log"
+out=$(run --json)
+check "merge commit project: distance not read" "0" "$(grep -c 'repository/compare' "$WORK/glab.log")"
+check "merge commit project: behind_by null" "null" "$(jq -r .behind_by <<<"$out")"
 
 echo "case 15: a GitHub owner/repo is still GitHub"
 : > "$WORK/gh.log"; : > "$WORK/glab.log"
