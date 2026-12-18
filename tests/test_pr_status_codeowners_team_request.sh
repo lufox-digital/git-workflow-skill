@@ -31,8 +31,9 @@ check() { # check <name> <expected> <actual>
     fi
 }
 
-# stub <reviewRequests nodes JSON>
+# stub <reviewRequests nodes JSON> [reviewDecision]
 stub() {
+    local decision="${2:-APPROVED}"
     cat > "$STUB_DIR/gh" <<STUB
 #!/usr/bin/env bash
 for arg in "\$@"; do
@@ -43,7 +44,7 @@ done
 cat <<'JSON'
 {"data":{"repository":{"nameWithOwner":"o/r","pullRequest":{
   "number":1,"title":"t","state":"OPEN","isDraft":false,"mergeable":"MERGEABLE",
-  "mergeStateStatus":"CLEAN","reviewDecision":"APPROVED","baseRefName":"main",
+  "mergeStateStatus":"CLEAN","reviewDecision":"$decision","baseRefName":"main",
   "headRefName":"f","isCrossRepository":false,
   "author":{"login":"someone","__typename":"User"},
   "reviewRequests":{"nodes":$1},"reviewThreads":{"nodes":[]},
@@ -82,5 +83,11 @@ stub '[{"requestedReviewer":{"slug":"typo3"}},{"requestedReviewer":{"login":"ali
 out=$(status)
 check "plain reason" "review requested from typo3, alice" "$(jq -r '.next.why' <<<"$out")"
 check "no withdrawal call" "null" "$(jq -r '.next.cmd' <<<"$out")"
+
+echo "case: only a team, but the review decision still blocks"
+stub '[{"requestedReviewer":{"slug":"typo3"}}]' CHANGES_REQUESTED
+out=$(status)
+check "no withdrawal call" "null" "$(jq -r '.next.cmd // "null"' <<<"$out")"
+check "not the team-only reason" "false" "$(jq -r '.next.why | test("no rule requires it")' <<<"$out")"
 
 exit "$fail"

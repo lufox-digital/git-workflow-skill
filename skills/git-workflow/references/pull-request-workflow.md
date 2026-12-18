@@ -274,7 +274,7 @@ gh api -X DELETE repos/OWNER/REPO/pulls/N/requested_reviewers \
   --input - <<<'{"reviewers":[],"team_reviewers":["TEAM-SLUG"]}'
 ```
 
-The request returns with the next push, so withdraw it after the last one. A team requested next to a person keeps the plain `review requested from …` answer: the person is waited for.
+The request returns with the next push, so withdraw it after the last one. A team requested next to a person keeps the plain `review requested from …` answer: the person is waited for. So does a review decision that still blocks (`CHANGES_REQUESTED`, or `REVIEW_REQUIRED` for a viewer who may bypass): that review is answered first.
 
 #### Before asking a person, measure who reviews and merges here
 

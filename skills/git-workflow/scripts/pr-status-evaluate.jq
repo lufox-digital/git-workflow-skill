@@ -1492,8 +1492,12 @@
          # automatic requests, which return with every push (t3x-nr-llm#1556,
          # 2026-12-18). Still a request someone may answer, so not a merge
          # verdict: name that and the call that withdraws it.
+         # A review decision that still blocks (CHANGES_REQUESTED, or
+         # REVIEW_REQUIRED next to CLEAN for a viewer who may bypass) is the
+         # thing to answer, so it keeps the plain answer below.
          elif $s.mergeState == "CLEAN" and ($s.requested_reviewers|length) > 0
-              and ($s.requested_teams|length) == ($s.requested_reviewers|length) then
+              and ($s.requested_teams|length) == ($s.requested_reviewers|length)
+              and (($s.reviewDecision // "") | IN("CHANGES_REQUESTED", "REVIEW_REQUIRED") | not) then
            {action:"await-review",
             why:("review requested only from team(s) \($s.requested_teams|join(", ")), and no rule requires it: the PR is CLEAN, which GitHub reports only once every required review, code-owner reviews included, is in."
                  + " Such a request is usually CODEOWNERS' automatic one and returns after each push."
