@@ -893,11 +893,13 @@ These held up as evidence of use. Take the newest of them:
 - the newest modification time of a tracked or untracked file in the work
   tree, outside ignored build output. Editing without a commit leaves no
   other stamp:
-  `(cd <worktree> && git ls-files -z -co --exclude-standard | xargs -0r stat -c %Y 2>/dev/null | sort -n | tail -1)`.
+  `(cd <worktree> && git ls-files -z -co --exclude-standard | xargs -0r stat -c %Y -- | sort -n | tail -1)`.
   Run it inside the worktree: `ls-files` prints paths relative to it, and
   `git -C` leaves `stat` in the current directory, where it finds nothing.
-  Exit code 123 from `xargs` means a tracked file was deleted, which is work
-  in progress, not an error;
+  Run it under `set -o pipefail`. Exit code 123 from `xargs` means `stat`
+  could not read at least one path. A deleted tracked file causes that and
+  is work in progress; any other message on stderr, such as a permission
+  error, leaves the maximum incomplete, so keep the worktree;
 - in agent transcripts, the working directory a session ran in (the `cwd`
   field of a Claude Code transcript record) and the paths a tool call acted
   on: the `file_path` of an edit or write, the directory of a `git -C`.
@@ -913,7 +915,9 @@ Idleness only nominates a candidate. Any of these keeps the artifact: the
 role check above (a directory named after the default branch), commits on no
 remote branch, a stash entry for its branch, uncommitted changes, or ignored
 files outside known build directories such as `.env`. Read the last two with
-`git --no-optional-locks status --porcelain --ignored`.
+`git --no-optional-locks status --porcelain --ignored --untracked-files=all`:
+with `status.showUntrackedFiles=no` in the user's config, the command
+without that option hides untracked and ignored files alike.
 
 ### A stale worktree is a stale source
 
