@@ -745,6 +745,9 @@
         commits_read: $commits_read,
         commits_total: $commits_total,
         requested_reviewers: [$p.reviewRequests.nodes[]?.requestedReviewer|(.login // .slug)],
+        # The team slugs among them. CODEOWNERS requests its teams on every
+        # push, also where no rule requires a code-owner review.
+        requested_teams: [$p.reviewRequests.nodes[]?.requestedReviewer|select(.slug != null)|.slug],
         unresolved_threads: ($unresolved|length),
         unanswered_threads: $unanswered_threads,
         unanswered_comments: ($unanswered_comments|length),
@@ -1483,6 +1486,19 @@
                     else "" end))}
          # Even a CLEAN rollup can precede a requested review or an
          # optional check. Do not hand pr-merge.sh a merge verdict yet.
+         # Only teams pending on a CLEAN PR: GitHub reports CLEAN only once
+         # every review a rule requires is in, code-owner reviews included, so
+         # no rule waits for these teams. They are usually CODEOWNERS'
+         # automatic requests, which return with every push (t3x-nr-llm#1556,
+         # 2026-12-18). Still a request someone may answer, so not a merge
+         # verdict: name that and the call that withdraws it.
+         elif $s.mergeState == "CLEAN" and ($s.requested_reviewers|length) > 0
+              and ($s.requested_teams|length) == ($s.requested_reviewers|length) then
+           {action:"await-review",
+            why:("review requested only from team(s) \($s.requested_teams|join(", ")), and no rule requires it: the PR is CLEAN, which GitHub reports only once every required review, code-owner reviews included, is in."
+                 + " Such a request is usually CODEOWNERS' automatic one and returns after each push."
+                 + " Wait for the team, or withdraw the request when nobody is expected to answer it (the call takes a JSON body; -f team_reviewers[]=... is refused with 422 \"reviewers wasn't supplied\")"),
+            cmd:"gh api -X DELETE repos/\($s.repo)/pulls/\($s.number)/requested_reviewers --input - <<<'\({reviewers: [], team_reviewers: $s.requested_teams}|tojson)'"}
          elif $s.mergeState == "CLEAN" and ($s.requested_reviewers|length) > 0 then
            {action:"await-review", why:"review requested from \($s.requested_reviewers|join(", "))"}
          elif $s.mergeState == "CLEAN" and $s.checks.pending > 0 then

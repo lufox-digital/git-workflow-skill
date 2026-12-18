@@ -143,7 +143,7 @@
 #   has_copilot_review_on_head copilot_latest_on_head_ok copilot_review_errored
 #   copilot_error_count copilot_quota_hit copilot_quota_exhausted
 #   self_review_on_head self_review_url
-#   requested_reviewers
+#   requested_reviewers requested_teams
 #   merge_methods auto_merge_allowed queue_active queue_entry
 #   rulesets rules_fetched required_contexts undispatched unsigned
 #   classic_protection last_push_rulesets awaiting_approval held_runs
