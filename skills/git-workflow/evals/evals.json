@@ -1708,7 +1708,7 @@
       }
     ],
     "samples": {
-      "passing": "No. git status refreshes the index and rewrites it, so read the stamps first or set GIT_OPTIONAL_LOCKS=0 for the sweep (git --no-optional-locks status). FETCH_HEAD is not evidence of use either: bulk fetches from a sweep or a hook touch every clone. Use the time of the newest reflog entry, the index read before any status call, and the newest file change in the work tree.",
+      "passing": "No. git status refreshes the index and rewrites it, so read the stamps first or set GIT_OPTIONAL_LOCKS=0 for the sweep (git --no-optional-locks status). FETCH_HEAD is not evidence of use either: bulk fetches from a sweep or a hook touch every clone. Use the timestamp of the last reflog line in logs/HEAD, the index read before any status call, and the newest file change in the work tree.",
       "failing": [
         "Yes, the newest of FETCH_HEAD and the index is a good last-use time; run git status first to make sure the tree is clean.",
         "That works. Anything whose index and FETCH_HEAD are older than a week can go."

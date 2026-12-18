@@ -873,19 +873,31 @@ Some timestamps look like use and are not:
 - **The modification time of `logs/HEAD`.** `git gc` and `git reflog expire`
   rewrite the file and set it to the current time, also when no entry
   expired, and a fetch can start `gc --auto`. Read the time stored in the
-  newest entry instead: `git -C <worktree> log -g -1 --format=%ct`.
+  newest entry instead, from the file itself:
+  `tail -n1 <gitdir>/logs/HEAD | cut -f1 | awk '{print $(NF-1)}'`.
+- **`git log -g` and `git reflog` as a clock.** In a reflog walk `%ct` is the
+  committer date of the commit an entry points to, so a worktree added today
+  on an old commit, a checkout of an old branch or a reset looks old. Without
+  a reflog both commands report the current time, so a missing
+  `logs/HEAD` looks like use a second ago.
 - **A path that only appears in an agent transcript's text.** One command
   that loops over the projects directory names every project in it; in the
   same sweep a single command named 194 projects.
 
 These held up as evidence of use. Take the newest of them:
 
-- the newest reflog entry (`log -g -1 --format=%ct`), which moves on each
-  commit, checkout, rebase and reset. `HEAD` alone moves only on a checkout;
+- the timestamp of the last line of `logs/HEAD`, which moves on each commit,
+  checkout, rebase and reset. `HEAD` alone moves only on a checkout. A
+  worktree without `logs/HEAD` has no such stamp: unknown, never old;
 - the index, read before any status call or under `GIT_OPTIONAL_LOCKS=0`;
 - the newest modification time of a tracked or untracked file in the work
   tree, outside ignored build output. Editing without a commit leaves no
-  other stamp;
+  other stamp:
+  `(cd <worktree> && git ls-files -z -co --exclude-standard | xargs -0r stat -c %Y 2>/dev/null | sort -n | tail -1)`.
+  Run it inside the worktree: `ls-files` prints paths relative to it, and
+  `git -C` leaves `stat` in the current directory, where it finds nothing.
+  Exit code 123 from `xargs` means a tracked file was deleted, which is work
+  in progress, not an error;
 - in agent transcripts, the working directory a session ran in (the `cwd`
   field of a Claude Code transcript record) and the paths a tool call acted
   on: the `file_path` of an edit or write, the directory of a `git -C`.
