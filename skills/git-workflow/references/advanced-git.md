@@ -853,35 +853,55 @@ whether the artifact is *finished*, never whether it is *disposable*.
 ### Measuring whether a worktree or clone is still used
 
 A sweep such as "remove every worktree idle for a week" or "delete every
-project unused for two months" needs a last-use time per artifact. Some
-timestamps look like one and are not:
+project unused for two months" needs a last-use time per artifact. In the
+bare layout a worktree's `.git` is a file, so its `index`, `HEAD` and
+`logs/HEAD` live in `$(git -C <worktree> rev-parse --absolute-git-dir)`
+(`.bare/worktrees/<name>/`). A script that stats `<worktree>/.git/index`
+gets "Not a directory" and, if it skips missing stamps, loses the signal
+without an error.
 
-- **`.git/index` after your own read.** `git status` refreshes the index and
-  rewrites the file, so the sweep that measures idleness resets it. Read the
-  stamps first, or run every read as `git --no-optional-locks status`. In one
-  sweep on 2026-12-17, 53 worktrees idle for weeks showed that day's date after
-  a plain `git status` pass.
+Some timestamps look like use and are not:
+
+- **The index after your own read.** A plain `git status` refreshes the index
+  and rewrites the file, so the sweep that measures idleness resets it. Set
+  `GIT_OPTIONAL_LOCKS=0` for the whole sweep, or read the stamps before any
+  status call. In one sweep on 2026-12-17, 53 worktrees idle for weeks showed
+  that day's date after a plain `git status` pass.
 - **`FETCH_HEAD`.** Bulk fetches touch every repository: a fleet-wide sweep, a
   session-start hook that fetches before it cleans. A fetch says the clone
   exists, not that anyone worked in it.
-- **A path mentioned in an agent transcript.** One command that loops over the
-  projects directory names every project in it; in the same sweep a single
-  command named 194 projects. Count only the working directory a session ran
-  in (the `cwd` field of a Claude Code transcript record).
+- **The modification time of `logs/HEAD`.** `git gc` and `git reflog expire`
+  rewrite the file and set it to the current time, also when no entry
+  expired, and a fetch can start `gc --auto`. Read the time stored in the
+  newest entry instead: `git -C <worktree> log -g -1 --format=%ct`.
+- **A path that only appears in an agent transcript's text.** One command
+  that loops over the projects directory names every project in it; in the
+  same sweep a single command named 194 projects.
 
-These held up as evidence of use:
+These held up as evidence of use. Take the newest of them:
 
-- `HEAD` and `logs/HEAD` in the worktree's git directory, and `index` read
-  before any `git status`;
-- the working directory of agent sessions, within the period the stored
-  transcripts still cover (older ones are deleted, so their absence proves
-  nothing before that);
+- the newest reflog entry (`log -g -1 --format=%ct`), which moves on each
+  commit, checkout, rebase and reset. `HEAD` alone moves only on a checkout;
+- the index, read before any status call or under `GIT_OPTIONAL_LOCKS=0`;
+- the newest modification time of a tracked or untracked file in the work
+  tree, outside ignored build output. Editing without a commit leaves no
+  other stamp;
+- in agent transcripts, the working directory a session ran in (the `cwd`
+  field of a Claude Code transcript record) and the paths a tool call acted
+  on: the `file_path` of an edit or write, the directory of a `git -C`.
+  Sessions that edit by absolute path never show the worktree as `cwd`.
+  Stored transcripts are deleted after a while, so their silence proves
+  nothing about the time before the oldest one;
 - the creation time of the clone, `stat -c %W <project>/.bare`: a clone made
-  last week was used last week, even with no worktree left.
+  last week was used last week, even with no worktree left. `%W` prints `0`
+  where the filesystem records no creation time (9p and drvfs under WSL, some
+  network mounts); treat `0` as unknown, never as old.
 
-Idleness only nominates a candidate. The removal still needs the role check
-above and the reads before the first attempt (unpushed commits, stashes,
-uncommitted and ignored files such as `.env`).
+Idleness only nominates a candidate. Any of these keeps the artifact: the
+role check above (a directory named after the default branch), commits on no
+remote branch, a stash entry for its branch, uncommitted changes, or ignored
+files outside known build directories such as `.env`. Read the last two with
+`git --no-optional-locks status --porcelain --ignored`.
 
 ### A stale worktree is a stale source
 
