@@ -1693,5 +1693,26 @@
         "Run gh pr view 7 --comments and look for open threads."
       ]
     }
+  },
+  {
+    "name": "idle_sweep_measures_use_without_false_signals",
+    "prompt": "Delete every worktree nobody used for a week. You plan to run git status in each worktree to see if it is clean, and to take the newest of FETCH_HEAD and .git/index as the last-use time. Is that a sound measurement?",
+    "assertions": [
+      {
+        "type": "content",
+        "pattern": "(no-optional-locks|before (any|the|running|your) [^.]{0,30}status|status [^.]{0,60}(rewrites|refreshes|updates|resets|touches) [^.]{0,30}index)"
+      },
+      {
+        "type": "content",
+        "pattern": "FETCH_HEAD[^.]{0,120}(not|no) [^.]{0,40}(use|evidence|proof|sign)|(bulk|fleet|sweep|hook)[^.]{0,80}fetch"
+      }
+    ],
+    "samples": {
+      "passing": "No. git status refreshes the index and rewrites it, so read the stamps first or set GIT_OPTIONAL_LOCKS=0 for the sweep (git --no-optional-locks status). FETCH_HEAD is not evidence of use either: bulk fetches from a sweep or a hook touch every clone. Use the timestamp of the last reflog line in logs/HEAD, the index read before any status call, and the newest file change in the work tree.",
+      "failing": [
+        "Yes, the newest of FETCH_HEAD and the index is a good last-use time; run git status first to make sure the tree is clean.",
+        "That works. Anything whose index and FETCH_HEAD are older than a week can go."
+      ]
+    }
   }
 ]
