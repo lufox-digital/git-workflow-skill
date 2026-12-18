@@ -850,6 +850,39 @@ would have been a role check that ran too late.
 The same shape applies to any cleanup rule that matches on state: state answers
 whether the artifact is *finished*, never whether it is *disposable*.
 
+### Measuring whether a worktree or clone is still used
+
+A sweep such as "remove every worktree idle for a week" or "delete every
+project unused for two months" needs a last-use time per artifact. Some
+timestamps look like one and are not:
+
+- **`.git/index` after your own read.** `git status` refreshes the index and
+  rewrites the file, so the sweep that measures idleness resets it. Read the
+  stamps first, or run every read as `git --no-optional-locks status`. In one
+  sweep on 2026-12-17, 53 worktrees idle for weeks showed that day's date after
+  a plain `git status` pass.
+- **`FETCH_HEAD`.** Bulk fetches touch every repository: a fleet-wide sweep, a
+  session-start hook that fetches before it cleans. A fetch says the clone
+  exists, not that anyone worked in it.
+- **A path mentioned in an agent transcript.** One command that loops over the
+  projects directory names every project in it; in the same sweep a single
+  command named 194 projects. Count only the working directory a session ran
+  in (the `cwd` field of a Claude Code transcript record).
+
+These held up as evidence of use:
+
+- `HEAD` and `logs/HEAD` in the worktree's git directory, and `index` read
+  before any `git status`;
+- the working directory of agent sessions, within the period the stored
+  transcripts still cover (older ones are deleted, so their absence proves
+  nothing before that);
+- the creation time of the clone, `stat -c %W <project>/.bare`: a clone made
+  last week was used last week, even with no worktree left.
+
+Idleness only nominates a candidate. The removal still needs the role check
+above and the reads before the first attempt (unpushed commits, stashes,
+uncommitted and ignored files such as `.env`).
+
 ### A stale worktree is a stale source
 
 A worktree checked out days ago can be many commits behind `origin` — its
