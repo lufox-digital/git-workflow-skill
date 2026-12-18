@@ -263,6 +263,19 @@ acknowledged, and the branches were then rebased onto a merged sibling: the
 force-push discarded all three runs and no review ever arrived. The PRs sat
 `CLEAN` with `reviews: NONE on current head` and nothing said why.
 
+#### A team request on a `CLEAN` PR is usually CODEOWNERS, not a rule
+
+CODEOWNERS requests its teams on every push, also where no rule asks for a code-owner review (`require_code_owner_review: false` in the ruleset, no classic protection that sets it). GitHub reports `CLEAN` only once every review a rule requires is in, code-owner reviews included, so a `CLEAN` PR whose only pending requests are teams waits for nobody a rule names. `pr-status.sh` then still answers `await-review`, says that no rule requires the team, and prints the call that withdraws the request. In the t3x repositories every merged PR had carried the same open `typo3` request (2026-12-18).
+
+Withdraw it only when nobody is expected to answer: a team that reviews here gets its turn. The call needs a JSON body. The `-f` form is refused with `422 "reviewers" wasn't supplied`:
+
+```bash
+gh api -X DELETE repos/OWNER/REPO/pulls/N/requested_reviewers \
+  --input - <<<'{"reviewers":[],"team_reviewers":["TEAM-SLUG"]}'
+```
+
+The request returns with the next push, so withdraw it after the last one. A team requested next to a person keeps the plain `review requested from …` answer: the person is waited for. So does a review decision that still blocks (`CHANGES_REQUESTED`, or `REVIEW_REQUIRED` for a viewer who may bypass): that review is answered first.
+
 #### Before asking a person, measure who reviews and merges here
 
 A rule like "a feature PR needs a landed review" assumes somebody exists who
