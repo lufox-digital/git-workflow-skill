@@ -338,9 +338,13 @@ and `gh pr edit` on such a repository the gate accepts a wrapped
 description and denies it when a line is longer than the limit; the
 message names up to five such lines with number and length. It counts
 every line of the description, also one that starts with `#`, which the
-hook skips. It does not check `--title`, although the title becomes the
-commit subject, and the squash appends a space and `(#NNNN)` to it:
-keep the title at 66 characters or fewer for a four-digit PR number. The
+hook skips. It does not measure `--title`, although the title becomes the
+commit subject, and the squash appends a space and `(#NNNN)` to it.
+When the gate lets such a `gh pr create` or `gh pr edit` through, the
+hook adds a note to the agent's context instead, which the agent reads
+with the command's result: keep the title at the limit minus 8 (66
+characters, room for a four-digit PR number), and every line of the
+description at the limit. The note does not block the command. The
 repository comes from `-R`/`--repo`, else from a pull request URL
 argument (in quotes only right after `gh pr edit`), else from the `origin` remote of the session's directory;
 `GH_REPO`, `gh repo set-default` and a `cd` inside the command are not

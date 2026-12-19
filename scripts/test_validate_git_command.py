@@ -362,10 +362,46 @@ class CommitBodyRepositories(unittest.TestCase):
         )
         return repo
 
+    def assertPasses(self, output: str) -> None:
+        """The hook let the command run and told the agent the commit rules."""
+        self.assertEqual("", decision(output))
+        self.assertIn("squash-merges each pull request", output)
+
+    def note(self, command: str) -> str:
+        """The additionalContext the hook gave the agent, or ''."""
+        output = self.hook(command)
+        if not output:
+            return ""
+        return json.loads(output)["hookSpecificOutput"].get("additionalContext", "")
+
+    def test_the_agent_is_told_the_title_rule(self) -> None:
+        path = self.body(self.REAL_BODY)
+        long = "x" * 80
+        for command in (
+            f'gh pr create -R {self.LISTED} --title "{long}" --body-file {path}',
+            f"gh pr edit 1 -R {self.LISTED} -t '{long}'",
+            f"gh pr edit 1 -R {self.LISTED} --title $'Don\\'t {long}'",
+        ):
+            with self.subTest(command[:40]):
+                output = self.hook(command)
+                self.assertEqual("", decision(output))
+                note = self.note(command)
+                self.assertIn("title at 66 characters or fewer", note)
+                self.assertIn("description at 74 or fewer", note)
+
+    def test_no_note_elsewhere(self) -> None:
+        for command in (
+            'gh pr edit 1 -R o/r --title "x"',
+            f'gh pr edit 1 -R {self.LISTED} --title "x" || true',
+            f'gh pr comment 1 -R {self.LISTED} --body "Short"',
+        ):
+            with self.subTest(command):
+                self.assertNotIn("squash-merges", self.hook(command))
+
     def test_the_real_wrapped_description_passes(self) -> None:
         path = self.body(self.REAL_BODY)
         command = f"gh pr edit 1604 -R {self.LISTED} --body-file {path} 2>/dev/null"
-        self.assertEqual("", self.hook(command))
+        self.assertPasses(self.hook(command))
 
     def test_the_same_description_is_refused_on_an_unlisted_repository(self) -> None:
         path = self.body(self.REAL_BODY)
@@ -383,7 +419,7 @@ class CommitBodyRepositories(unittest.TestCase):
     def test_a_line_at_the_limit_passes(self) -> None:
         path = self.body(self.REAL_BODY + "x" * 74 + "\n")
         output = self.hook(f"gh pr create --repo={self.LISTED} --body-file {path}")
-        self.assertEqual("", output)
+        self.assertPasses(output)
 
     def test_an_unwrapped_description_is_refused(self) -> None:
         one_line = " ".join(self.REAL_BODY.split()) + "\n"
@@ -429,7 +465,7 @@ class CommitBodyRepositories(unittest.TestCase):
         self.assertEqual("deny", decision(output))
         self.assertIn("hard-wrapped prose lines", output)
         url = f"https://github.com/{self.LISTED}/pull/1604"
-        self.assertEqual("", self.hook(f"gh pr edit {url} --body-file {path}"))
+        self.assertPasses(self.hook(f"gh pr edit {url} --body-file {path}"))
 
     def test_two_description_calls_keep_the_default_rule(self) -> None:
         path = self.body(self.REAL_BODY)
@@ -458,7 +494,7 @@ class CommitBodyRepositories(unittest.TestCase):
     def test_a_redirection_is_no_chain(self) -> None:
         path = self.body(self.REAL_BODY)
         command = f"gh pr edit 1 -R {self.LISTED} --body-file {path} 2>&1"
-        self.assertEqual("", self.hook(command))
+        self.assertPasses(self.hook(command))
 
     def test_a_quoted_pull_request_url_names_the_repository(self) -> None:
         path = self.body("x" * 75 + "\n")
@@ -479,7 +515,7 @@ class CommitBodyRepositories(unittest.TestCase):
             cwd=listed_dir,
             env={"GIT_DIR": os.path.join(other, ".git")},
         )
-        self.assertEqual("", output)
+        self.assertPasses(output)
 
     def test_the_repository_comes_from_the_origin_remote(self) -> None:
         path = self.body(self.REAL_BODY)
@@ -487,7 +523,7 @@ class CommitBodyRepositories(unittest.TestCase):
         listed = self.repo_with_origin(
             "git@github.com:TYPO3-Documentation/render-guides.git"
         )
-        self.assertEqual("", self.hook(command, cwd=listed))
+        self.assertPasses(self.hook(command, cwd=listed))
 
     def test_an_unlisted_origin_keeps_the_default_rule(self) -> None:
         path = self.body(self.REAL_BODY)
@@ -506,7 +542,7 @@ class CommitBodyRepositories(unittest.TestCase):
         command = (
             f"FORGE_WRAP_GATE_OFF=1 gh pr edit 1 -R {self.LISTED} --body-file {path}"
         )
-        self.assertEqual("", self.hook(command))
+        self.assertPasses(self.hook(command))
 
     def test_repository_forms(self) -> None:
         for spec in (
