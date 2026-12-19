@@ -844,9 +844,10 @@ exists, and a public correction has to follow. Measure first. `<n>` is the
 pull request number, `<base>` its target branch
 (`gh pr view <n> -R <owner>/<repo> --json baseRefName --jq .baseRefName`; on
 GitLab `glab mr view <iid> -R <group>/<project> --output json --jq
-.target_branch`, and use the `<iid>` for `<n>` below). The `-R` matters: the
-project root of the bare layout is no git repository, so neither CLI finds the
-repository by itself there.
+.target_branch`, and use the `<iid>` for `<n>` below). Pass `-R`: unless the
+project root has a `.git` file that points at `.bare` (see advanced-git.md),
+neither CLI finds the repository from there, and with `-R` the command works
+from any directory.
 
 ```bash
 git -C .bare fetch origin

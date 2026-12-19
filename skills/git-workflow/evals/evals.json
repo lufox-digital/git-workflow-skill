@@ -1721,11 +1721,11 @@
     "assertions": [
       {
         "type": "content",
-        "pattern": "(commits? behind|behind (main|the base|its base|origin)|rev-list --count|commits? (the head|it) lacks|how far (behind|the head))"
+        "pattern": "(commits? behind|behind (main|the (base|target)|its (base|target)|origin|upstream)|rev-list --count|commits? (the head|it) (lacks|is missing)|how far (behind|the head)|out of date with)"
       },
       {
         "type": "content",
-        "pattern": "\\b(base|main)\\b[^.]{0,80}(already|exist|contain|hold|has)[^.]{0,60}(rule|check|feature|setting|class)|(grep|search)[^.]{0,60}(\\b(the base|main)\\b|origin/)"
+        "pattern": "\\b(base|main|target branch)\\b[^.]{0,80}(already|exist|contain|hold|has)[^.]{0,60}(rule|check|feature|setting|class)|(grep|search)[^.]{0,60}(\\b(the base|main|the target branch)\\b|origin/)"
       }
     ],
     "samples": {
