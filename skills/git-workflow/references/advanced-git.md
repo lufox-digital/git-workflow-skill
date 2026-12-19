@@ -44,6 +44,42 @@ A tool that depends on ancestry should say which state it is in rather than
 answer from a truncated graph — `git rev-parse --is-shallow-repository` is one
 call, and "I could not check" is a different answer from "this is fine".
 
+### Amending in a shallow clone drops the parent
+
+In a clone made with `--depth 1` the HEAD commit object still names its
+parent, but git treats the shallow boundary as parentless. `git commit
+--amend` there writes a commit with **no parent** at all: a new root commit.
+`git fetch --unshallow` afterwards cannot repair it, because the history is
+not hidden any more, it is gone from that commit. Force-pushing it replaces the
+branch's whole history with one root commit.
+
+```bash
+T=$(mktemp -d) && cd "$T"
+git init -q src && cd src
+echo 1 > f && git add f && git commit -q -m one
+echo 2 > f && git commit -q -am two
+cd .. && git clone -q --depth 1 "file://$T/src" probe && cd probe
+git cat-file -p HEAD | grep -c '^parent'   # 1
+git commit -q --amend -m 'two, amended'
+git cat-file -p HEAD | grep -c '^parent'   # 0
+git fetch -q --unshallow
+git rev-list --count HEAD                  # 1
+```
+
+The same steps with `git fetch --unshallow` before the amend print `1`
+parent and a count of `2`.
+
+- Before any amend or rebase in a clone you did not create with full history,
+  run `git fetch --unshallow`, or `git fetch --deepen=<n>` with `<n>`
+  large enough to include the parent.
+- Before a force-push, check that `git cat-file -p HEAD | grep -c '^parent'`
+  prints at least `1`.
+- If it already happened and was not pushed: `git reset --soft <original HEAD
+  sha>` (from `git reflog`), unshallow or deepen, then amend again.
+
+`signing-preflight.sh --check-range` exits 3 with "Incomplete history" in a
+shallow clone, so running it before the push stops this case.
+
 ## Rewriting History
 
 ### After ANY reset-based rebuild: the commit takes the INDEX, not the worktree
