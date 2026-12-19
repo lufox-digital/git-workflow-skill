@@ -44,6 +44,50 @@ A tool that depends on ancestry should say which state it is in rather than
 answer from a truncated graph — `git rev-parse --is-shallow-repository` is one
 call, and "I could not check" is a different answer from "this is fine".
 
+### Amending in a shallow clone drops the parent
+
+In a shallow repository the boundary commit object still names its parent, but
+git treats it as parentless. `git commit --amend` there writes a commit with
+**no parent** at all: a new root commit. `git fetch --unshallow` afterwards
+cannot repair it, because the history is not hidden any more, it is gone from
+that commit. Force-pushing it replaces the branch's whole history with one root
+commit. A rebase that rewrites the boundary commit does the same.
+
+```bash
+T=$(mktemp -d) && cd "$T"
+git init -q src && cd src
+echo 1 > f && git add f && git commit -q -m one
+echo 2 > f && git commit -q -am two
+cd .. && git clone -q --depth 1 "file://$T/src" probe && cd probe
+parents() { git cat-file -p HEAD | sed '/^$/q' | grep -c '^parent'; }
+parents                                    # 1
+git commit -q --amend -m 'two, amended'
+parents                                    # 0
+git fetch -q --unshallow
+git rev-list --count HEAD                  # 1
+```
+
+The same steps with `git fetch --unshallow` before the amend print `1`
+parent and a count of `2`. `parents` reads the header only, because the
+commit message can contain a line starting with `parent`.
+
+- Before any amend or rebase, check the repository's current state:
+  `git rev-parse --is-shallow-repository` must print `false`. A clone made
+  with full history becomes shallow again after a `--depth` fetch (see
+  above). If it prints `true`, run `git fetch --unshallow`; a deepen by a
+  few commits is not enough for a rebase that rewrites the boundary.
+- Before a force-push, check that the rewritten branch still sits on its
+  base: `git merge-base --is-ancestor origin/main HEAD` must exit 0. A
+  parent count of HEAD is no proof, because a commit made after the bad
+  amend has a parent again.
+- If it already happened and was not pushed: `git reset --soft <original HEAD
+  sha>` (from `git reflog`), unshallow, then amend again.
+
+`signing-preflight.sh --check-range` exits 3 with "Incomplete history" while
+the repository is shallow. It does not check ancestry: after an unshallow a
+signed, signed-off root commit passes it, and only the `merge-base` check
+above stops the push.
+
 ## Rewriting History
 
 ### After ANY reset-based rebuild: the commit takes the INDEX, not the worktree
