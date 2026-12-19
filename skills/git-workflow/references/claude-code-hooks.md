@@ -330,8 +330,35 @@ shapes: a body flag inside a commit message, an apostrophe in a heredoc,
 and `$(…)` or `2>&1` inside the forge call. A per-statement rule needs
 a shell parser, not the separator scan that `_gate_disabled` uses.
 
+A repository known to take the PR description as its squash commit body
+needs no switch: `COMMIT_BODY_REPOS` in `validate_git_command.py` maps it
+to the line limit of its commit-msg hook
+(`TYPO3-Documentation/render-guides`, 74 characters). For `gh pr create`
+and `gh pr edit` on such a repository the gate accepts a wrapped
+description and denies it when a line is longer than the limit; the
+message names up to five such lines with number and length. It counts
+every line of the description, also one that starts with `#`, which the
+hook skips. It does not check `--title`, although the title becomes the
+commit subject, and the squash appends a space and `(#NNNN)` to it:
+keep the title at 66 characters or fewer for a four-digit PR number. The
+repository comes from `-R`/`--repo`, else from a pull request URL
+argument (in quotes only right after `gh pr edit`), else from the `origin` remote of the session's directory;
+`GH_REPO`, `gh repo set-default` and a `cd` inside the command are not
+read, so pass `-R owner/repo` from a fork clone. When none of them
+names a listed repository, the default rule applies. It also applies
+to every chain: the relaxed rule needs a single `gh pr create` or
+`gh pr edit` with no `;`, `&&`, `||`, `|` or line break, because in a
+chain an `-R` or a URL can belong to another call, and a chained
+`gh pr comment` does not become the commit. Like the
+default rule, the check reads only a quoted `--body` literal and a
+`--body-file` that names a regular file. Write the description to a file
+and pass it with `--body-file <path>`: `-b`, `-F`, `--body-file -` and a
+`$(…)` inside `--body` are not checked reliably: the check reads a
+`--body` only up to its first double quote. `glab mr` descriptions
+(`--description`) are not read by this gate at all.
+
 A gate that denies also needs its threshold calibrated against a negative
-corpus wider than the documents that motivated it. In that gate a German
+corpus wider than the documents that motivated it. In the language gate a German
 function-word marker list contained `mit`, which is the licence every skill
 repository names. A false deny blocks legitimate work, so in a denying gate a
 marker that fires on the negative corpus is worse than a missing one — and

@@ -212,17 +212,139 @@ def _forge_bodies(cmd: str) -> list[tuple[str, str]]:
 # Some projects require wrapped bodies: TYPO3-Documentation repositories, for
 # one, take the commit body (wrapped, trailers included) as the PR description.
 # A project rule outranks this default, so the gate needs an escape hatch, read
-# off the command like FORGE_LANGUAGE_GATE_OFF below.
+# off the command like FORGE_LANGUAGE_GATE_OFF below. The repositories known to
+# have that rule are listed in COMMIT_BODY_REPOS and need no escape hatch.
 WRAP_GATE_OFF = re.compile(
     r"(?:^|[;&|]|\bthen\b|\bdo\b)\s*(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*"
     r"FORGE_WRAP_GATE_OFF=1\s"
 )
 
+# Repositories whose pull request description becomes the commit message on
+# the default branch (the merge queue squashes with the PR title and
+# description), mapped to the line limit of their commit-msg hook.
+# There a wrapped description is the project rule, so the gate checks the line
+# length instead. Keys are lower-case owner/repo.
+COMMIT_BODY_REPOS: dict[str, int] = {
+    # tools/githook-templates/commit-msg reports lines of 75 characters or more.
+    "typo3-documentation/render-guides": 74,
+}
+# Only the description becomes the commit: a comment or a review on the same
+# repository keeps the default rule.
+PR_DESCRIPTION_VERB = re.compile(r"gh\s+pr\s+(?:create|edit)", re.IGNORECASE)
+REPO_OPTION = re.compile(r"(?:^|\s)(?:-R|--repo)(?=[=\s])")
+REPO_VALUE = re.compile(r"(?:=|\s+)(['\"]?)([^\s'\"]+)\1")
+# gh pr edit <url> takes the repository from the URL, not from the directory.
+PR_URL = re.compile(r"(?:^|\s)https?://([^/\s]+/[^/\s]+/[^/\s]+)/pull/\d+")
+# A redirection such as 2>&1 or &>file is no chain: its & is removed first.
+REDIRECTION = re.compile(r">&|&>")
+CHAIN = re.compile(r"[;&|\n]")
+# The same URL in quotes right after the verb, read from the unmasked command.
+PR_URL_QUOTED = re.compile(
+    r"gh\s+pr\s+edit\s+(['\"])https?://([^/\s'\"]+/[^/\s'\"]+/[^/\s'\"]+)/pull/\d+\1",
+    re.IGNORECASE,
+)
+# Variables that point git at a repository. A git hook exports some of them,
+# and an inherited one makes "git -C <dir>" read that repository instead.
+GIT_LOCATION_VARS = (
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_INDEX_FILE",
+    "GIT_COMMON_DIR",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+)
 
-def forge_body_hard_wrapped(cmd: str) -> str | None:
+
+def _repo_slug(spec: str) -> str:
+    """owner/repo, lower case, from OWNER/REPO, HOST/OWNER/REPO or a git URL."""
+    s = spec.strip().rstrip("/").removesuffix(".git")
+    s = re.sub(r"^[A-Za-z][A-Za-z0-9+.-]*://", "", s)
+    s = re.sub(r"^[^/@:]+@", "", s)
+    scp = re.match(r"^[^/:]+:(?!\d+/)(.+)$", s)
+    if scp:
+        s = scp.group(1)
+    else:
+        parts = s.split("/")
+        if len(parts) > 2 and ("." in parts[0] or ":" in parts[0]):
+            s = "/".join(parts[1:])
+    return s.lower()
+
+
+def _origin_repo(cwd: str) -> str | None:
+    """owner/repo of the origin remote in `cwd`, or None when git cannot say."""
+    try:
+        p = subprocess.run(
+            ["git", "-C", cwd, "remote", "get-url", "origin"],
+            capture_output=True,
+            text=True,
+            timeout=8,
+            check=False,
+            env={k: v for k, v in os.environ.items() if k not in GIT_LOCATION_VARS},
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if p.returncode != 0 or not p.stdout.strip():
+        return None
+    return _repo_slug(p.stdout.strip())
+
+
+def _commit_body_line_limit(cmd: str, cwd: str) -> int | None:
+    """The line limit when this command sets a listed repository's PR description.
+
+    None when the command does anything else -- a comment, a review, another
+    repository, or a repository that cannot be determined -- so the default
+    rule applies. Quoted text is masked first: a body that names
+    `--repo owner/repo` or `gh pr create` is not the command doing it.
+    """
+    masked = _mask_quoted(cmd)
+    verbs = [m.group(0) for m in FORGE_BODY.finditer(masked)]
+    # One simple command only. In a chain, an -R or a URL can belong to another
+    # call, and the default rule is the safe answer.
+    if len(verbs) != 1 or not PR_DESCRIPTION_VERB.fullmatch(verbs[0]):
+        return None
+    if CHAIN.search(REDIRECTION.sub(" ", masked).rstrip()):
+        return None
+    option = REPO_OPTION.search(masked)
+    if option:
+        value = REPO_VALUE.match(cmd, option.end())
+        repo = _repo_slug(value.group(2)) if value else None
+    elif url := PR_URL.search(masked):
+        repo = _repo_slug(url.group(1))
+    elif quoted_url := PR_URL_QUOTED.search(cmd):
+        repo = _repo_slug(quoted_url.group(2))
+    else:
+        # gh resolves the repository from the git remote of the directory the
+        # command runs in, which is the session's directory.
+        repo = _origin_repo(cwd) if cwd else None
+    return COMMIT_BODY_REPOS.get(repo) if repo else None
+
+
+def _commit_body_too_long(name: str, text: str, limit: int) -> str | None:
+    lengths = (len(line.rstrip("\r")) for line in text.split("\n"))
+    long_lines = [(n, length) for n, length in enumerate(lengths, 1) if length > limit]
+    if not long_lines:
+        return None
+    shown = ", ".join(f"line {n} ({length} characters)" for n, length in long_lines[:5])
+    if len(long_lines) > 5:
+        shown += f" and {len(long_lines) - 5} more"
+    return (
+        f"{name} is the commit body of this repository's squash merge, and its "
+        f"commit-msg hook reports lines over {limit} characters: {shown}. "
+        f"Wrap the description at {limit} characters or fewer, as a commit "
+        "body with its trailers."
+    )
+
+
+def forge_body_hard_wrapped(cmd: str, cwd: str = "") -> str | None:
     if not FORGE_BODY.search(cmd) or WRAP_GATE_OFF.search(cmd):
         return None
+    limit = _commit_body_line_limit(cmd, cwd)
     for name, text in _forge_bodies(cmd):
+        if limit is not None:
+            reason = _commit_body_too_long(name, text, limit)
+            if reason:
+                return reason
+            continue
         n = hard_wrapped(text)
         if n >= 3:
             return (
@@ -1730,8 +1852,11 @@ def main():
     # Gates that refuse the call outright. Checked before the advisory
     # warnings because a denied command never runs, so warning about its
     # style would be noise.
+    session = session_dir if isinstance(session_dir, str) else ""
     gates = [
-        forge_body_hard_wrapped,
+        # The session's directory names the repository a `gh pr` without -R
+        # targets.
+        lambda c: forge_body_hard_wrapped(c, session),
         forge_body_not_english,
         reply_path_without_pr,
         handrolled_pr_poll,
