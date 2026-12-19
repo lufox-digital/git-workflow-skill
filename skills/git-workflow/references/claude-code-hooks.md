@@ -351,7 +351,9 @@ when the same command holds any other forge call, for example a chained
 default rule, the check reads only a quoted `--body` literal and a
 `--body-file` that names a regular file. Write the description to a file
 and pass it with `--body-file <path>`: `-b`, `-F`, `--body-file -` and a
-`$(…)` inside `--body` are not checked. `glab mr` descriptions
+`$(cat <file>)` inside `--body` are not checked. A heredoc inside
+`--body "$(…)"` is checked like a literal, because its text stands
+between the quotes. `glab mr` descriptions
 (`--description`) are not read by this gate at all.
 
 A gate that denies also needs its threshold calibrated against a negative
