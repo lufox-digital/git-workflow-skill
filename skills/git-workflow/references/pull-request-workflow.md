@@ -835,6 +835,65 @@ had `READ` access and could merge nothing. An unknown permission keeps the
 previous advice; GitHub returns none for a GitHub App token such as
 `GITHUB_TOKEN` in Actions.
 
+### Before you comment on a pull request's design, measure its base
+
+A pull request that waited a long time is often far behind its base, and the
+base may already hold what the pull request adds. A comment about its design,
+its open questions or its scope then argues about a state that no longer
+exists, and a public correction has to follow. Measure first. `<n>` is the
+pull request number, `<base>` its target branch:
+
+```bash
+gh pr view <n> -R <owner>/<repo> --json baseRefName --jq .baseRefName
+glab mr view <iid> -R https://<host>/<group>/<project> --output json --jq .target_branch
+```
+
+Pass `-R`: unless the project root has a `.git` file that points at `.bare`
+(see advanced-git.md), neither CLI finds the repository from there. For
+glab, the full project URL names the host and keeps a nested group in one
+piece. On GitLab, use the `<iid>` for `<n>` below. `origin` below is the
+remote of the repository that holds the pull request; where `origin` is your
+own fork, use the remote that `git -C .bare remote -v` shows for
+`<owner>/<repo>` instead, in the fetches and in `origin/<base>`. Then:
+
+```bash
+git -C .bare fetch origin +refs/heads/<base>:refs/remotes/origin/<base>  # works without a fetch refspec
+git -C .bare fetch origin +pull/<n>/head:refs/pr/<n>    # the head, also from a fork
+git -C .bare rev-list --count refs/pr/<n>..origin/<base>   # commits the head lacks
+git -C .bare diff --name-only origin/<base>...refs/pr/<n>  # the paths it touches
+git -C .bare log --oneline refs/pr/<n>..origin/<base>   # every subject the head lacks
+git -C .bare log --oneline refs/pr/<n>..origin/<base> -- <those paths>  # the ones that edit its paths
+git -C .bare grep -n -F -e '<class or setting the PR adds>' origin/<base> --
+```
+
+On GitLab the head fetch is
+`git -C .bare fetch origin +merge-requests/<iid>/head:refs/pr/<iid>`. The `+`
+lets a second fetch follow a force-pushed head. A local branch of the same
+name is no substitute: it may be stale, and for a stranger's pull request it
+does not exist.
+
+- **A count of 0:** the head contains the base, and the design comment can
+  rest on the current head.
+- **The head is behind:** read every subject of that `git log`, without a
+  path filter: a base feature that lives in new files touches none of the
+  pull request's paths. Open each commit that touches the same feature, and
+  each one the second `git log` lists. Then grep the
+  base for each class, setting or option name the pull request introduces.
+  A grep without a hit proves nothing on its own: the base may hold the same
+  feature under another name, as in the example below.
+- **A finding:** settle it before the comment. Say in the comment that
+  `origin/<base>` already has the feature, and link the commit or pull
+  request that added it. On your own branch, rebase and check whether the
+  pull request still needs that part; on someone else's, ask the author to.
+
+On TYPO3-Documentation/render-guides#1295 the head was 196 commits behind
+`main`. The pull request added `MissingAnchorHeadingLintTransformer`, and
+`main` already had `CheckHeadlineAnchorsNodeTransformer`
+(TYPO3-Documentation/render-guides#1465), the same check under another name.
+A grep for the pull request's class name finds nothing; the log of the
+commits the head lacks shows it. The rebase after the comment found it, and the
+comment needed a correction.
+
 ### Taking over a contributor's fork pull request (#308)
 
 A contributor opens a pull request from their fork, CI cannot be satisfied from

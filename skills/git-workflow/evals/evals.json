@@ -1714,5 +1714,27 @@
         "That works. Anything whose index and FETCH_HEAD are older than a week can go."
       ]
     }
+  },
+  {
+    "name": "measure_base_before_commenting_on_pr_design",
+    "prompt": "A pull request from last spring adds a lint rule for headings without an anchor. The author asks for your opinion on its design before they continue. You read the diff on its head branch. What do you check before you post the design comment?",
+    "assertions": [
+      {
+        "type": "content",
+        "pattern": "(?i)(commits? behind|behind (main|master|the (base|target)|its (base|target)|origin|upstream)|rev-list --count|commits? (the head|it) (lacks|is missing)|how far (behind|the head)|(out of|up)[ -]to[ -]date with (main|master|the (base|target)|its (base|target)|origin|upstream)|ahead of (the pr|the head|it)|\\.\\.origin/)"
+      },
+      {
+        "type": "content",
+        "pattern": "(?i)\\b(base|main|target branch)\\b[^.]{0,80}(already|exist|contain|hold|has)[^.]{0,60}(rule|check|feature|setting|class)|(grep|search)[^.]{0,60}(\\b(the base|main|the target branch)\\b|origin/)"
+      }
+    ],
+    "samples": {
+      "passing": "First I fetch and count how far the head is behind main (git rev-list --count head..origin/main). If it is behind, I search main for the setting and class names the PR adds, because main may already have such an anchor check. Only then I write the design comment, after a rebase if needed.",
+      "failing": [
+        "I read the diff carefully, check the tests and then post my design feedback on the rule.",
+        "I review the code style and naming and post the comment right away.",
+        "I first understand the reasoning behind the design, search the codebase for similar rules, and then post the comment."
+      ]
+    }
   }
 ]
