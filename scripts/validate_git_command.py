@@ -235,6 +235,21 @@ REPO_OPTION = re.compile(r"(?:^|\s)(?:-R|--repo)(?=[=\s])")
 REPO_VALUE = re.compile(r"(?:=|\s+)(['\"]?)([^\s'\"]+)\1")
 # gh pr edit <url> takes the repository from the URL, not from the directory.
 PR_URL = re.compile(r"(?:^|\s)https?://([^/\s]+/[^/\s]+/[^/\s]+)/pull/\d+")
+# The same URL in quotes right after the verb, read from the unmasked command.
+PR_URL_QUOTED = re.compile(
+    r"gh\s+pr\s+edit\s+(['\"])https?://([^/\s'\"]+/[^/\s'\"]+/[^/\s'\"]+)/pull/\d+\1",
+    re.IGNORECASE,
+)
+# Variables that point git at a repository. A git hook exports some of them,
+# and an inherited one makes "git -C <dir>" read that repository instead.
+GIT_LOCATION_VARS = (
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_INDEX_FILE",
+    "GIT_COMMON_DIR",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+)
 
 
 def _repo_slug(spec: str) -> str:
@@ -261,6 +276,7 @@ def _origin_repo(cwd: str) -> str | None:
             text=True,
             timeout=8,
             check=False,
+            env={k: v for k, v in os.environ.items() if k not in GIT_LOCATION_VARS},
         )
     except (OSError, subprocess.SubprocessError):
         return None
@@ -279,7 +295,9 @@ def _commit_body_line_limit(cmd: str, cwd: str) -> int | None:
     """
     masked = _mask_quoted(cmd)
     verbs = [m.group(0) for m in FORGE_BODY.finditer(masked)]
-    if not verbs or not all(PR_DESCRIPTION_VERB.fullmatch(v) for v in verbs):
+    # Exactly one description call: with several, each could name another
+    # repository, and the default rule is the safe answer.
+    if len(verbs) != 1 or not PR_DESCRIPTION_VERB.fullmatch(verbs[0]):
         return None
     option = REPO_OPTION.search(masked)
     if option:
@@ -287,6 +305,8 @@ def _commit_body_line_limit(cmd: str, cwd: str) -> int | None:
         repo = _repo_slug(value.group(2)) if value else None
     elif url := PR_URL.search(masked):
         repo = _repo_slug(url.group(1))
+    elif quoted_url := PR_URL_QUOTED.search(cmd):
+        repo = _repo_slug(quoted_url.group(2))
     else:
         # gh resolves the repository from the git remote of the directory the
         # command runs in, which is the session's directory.

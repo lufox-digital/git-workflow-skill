@@ -342,12 +342,14 @@ hook skips. It does not check `--title`, although the title becomes the
 commit subject, and the squash appends a space and `(#NNNN)` to it:
 keep the title at 66 characters or fewer for a four-digit PR number. The
 repository comes from `-R`/`--repo`, else from a pull request URL
-argument, else from the `origin` remote of the session's directory;
+argument (in quotes only right after `gh pr edit`), else from the `origin` remote of the session's directory;
 `GH_REPO`, `gh repo set-default` and a `cd` inside the command are not
 read, so pass `-R owner/repo` from a fork clone. When none of them
 names a listed repository, the default rule applies. It also applies
-when the same command holds any other forge call, for example a chained
-`gh pr comment`: comments and reviews do not become the commit. Like the
+when the command holds more than one call that posts a body, for example
+a chained `gh pr comment` or a second `gh pr edit`: comments and reviews
+do not become the commit, and a second call can name another
+repository. Like the
 default rule, the check reads only a quoted `--body` literal and a
 `--body-file` that names a regular file. Write the description to a file
 and pass it with `--body-file <path>`: `-b`, `-F`, `--body-file -` and a

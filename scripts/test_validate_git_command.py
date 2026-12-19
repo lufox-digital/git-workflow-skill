@@ -287,6 +287,22 @@ class ForgeBodyLanguageGate(unittest.TestCase):
         self.assertNotEqual("deny", decision(out))
 
 
+# Variables that point git at a repository. A git hook exports some of them,
+# and an inherited one makes "git -C <dir>" work on that repository instead.
+GIT_LOCATION_VARS = (
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_INDEX_FILE",
+    "GIT_COMMON_DIR",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+)
+
+
+def clean_git_env() -> dict[str, str]:
+    return {k: v for k, v in os.environ.items() if k not in GIT_LOCATION_VARS}
+
+
 class CommitBodyRepositories(unittest.TestCase):
     """A listed repository takes the PR description as its squash commit body.
 
@@ -322,7 +338,9 @@ class CommitBodyRepositories(unittest.TestCase):
             fh.write(text)
         return path
 
-    def hook(self, command: str, cwd: str | None = None) -> str:
+    def hook(
+        self, command: str, cwd: str | None = None, env: dict | None = None
+    ) -> str:
         payload: dict = {"tool_name": "Bash", "tool_input": {"command": command}}
         if cwd:
             payload["cwd"] = cwd
@@ -332,12 +350,16 @@ class CommitBodyRepositories(unittest.TestCase):
             capture_output=True,
             text=True,
             check=False,
+            env=clean_git_env() | (env or {}),
         ).stdout
 
-    def repo_with_origin(self, url: str) -> str:
-        repo = os.path.join(self.tmp.name, "clone")
-        subprocess.run(["git", "init", "-q", repo], check=True)
-        subprocess.run(["git", "-C", repo, "remote", "add", "origin", url], check=True)
+    def repo_with_origin(self, url: str, name: str = "clone") -> str:
+        repo = os.path.join(self.tmp.name, name)
+        env = clean_git_env()
+        subprocess.run(["git", "init", "-q", repo], check=True, env=env)
+        subprocess.run(
+            ["git", "-C", repo, "remote", "add", "origin", url], check=True, env=env
+        )
         return repo
 
     def test_the_real_wrapped_description_passes(self) -> None:
@@ -408,6 +430,36 @@ class CommitBodyRepositories(unittest.TestCase):
         self.assertIn("hard-wrapped prose lines", output)
         url = f"https://github.com/{self.LISTED}/pull/1604"
         self.assertEqual("", self.hook(f"gh pr edit {url} --body-file {path}"))
+
+    def test_two_description_calls_keep_the_default_rule(self) -> None:
+        path = self.body(self.REAL_BODY)
+        output = self.hook(
+            f"gh pr edit 1 -R {self.LISTED} --body-file {path} && "
+            f"gh pr edit 2 -R o/r --body-file {path}"
+        )
+        self.assertEqual("deny", decision(output))
+        self.assertIn("hard-wrapped prose lines", output)
+
+    def test_a_quoted_pull_request_url_names_the_repository(self) -> None:
+        path = self.body("x" * 75 + "\n")
+        listed_dir = self.repo_with_origin(
+            "git@github.com:TYPO3-Documentation/render-guides.git"
+        )
+        command = f'gh pr edit "https://github.com/o/r/pull/1" --body-file {path}'
+        self.assertEqual("", self.hook(command, cwd=listed_dir))
+
+    def test_an_inherited_git_dir_does_not_change_the_origin(self) -> None:
+        path = self.body(self.REAL_BODY)
+        listed_dir = self.repo_with_origin(
+            "git@github.com:TYPO3-Documentation/render-guides.git"
+        )
+        other = self.repo_with_origin("git@github.com:o/r.git", name="other")
+        output = self.hook(
+            f"gh pr create --title x --body-file {path}",
+            cwd=listed_dir,
+            env={"GIT_DIR": os.path.join(other, ".git")},
+        )
+        self.assertEqual("", output)
 
     def test_the_repository_comes_from_the_origin_remote(self) -> None:
         path = self.body(self.REAL_BODY)
