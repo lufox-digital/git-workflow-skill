@@ -235,8 +235,8 @@ REPO_OPTION = re.compile(r"(?:^|\s)(?:-R|--repo)(?=[=\s])")
 REPO_VALUE = re.compile(r"(?:=|\s+)(['\"]?)([^\s'\"]+)\1")
 # gh pr edit <url> takes the repository from the URL, not from the directory.
 PR_URL = re.compile(r"(?:^|\s)https?://([^/\s]+/[^/\s]+/[^/\s]+)/pull/\d+")
-# A redirection such as 2>&1 or &>file is no chain.
-REDIRECTION = re.compile(r"\d*>&\d*-?|&>>?|\d*>>?|\d*<")
+# A redirection such as 2>&1 or &>file is no chain: its & is removed first.
+REDIRECTION = re.compile(r">&|&>")
 CHAIN = re.compile(r"[;&|\n]")
 # The same URL in quotes right after the verb, read from the unmasked command.
 PR_URL_QUOTED = re.compile(
