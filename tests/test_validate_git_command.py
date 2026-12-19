@@ -121,7 +121,8 @@ CASES = [
     # wrapped text its commit-msg hook asks for; a comment there does not.
     (
         "a commit-body repository takes a wrapped description",
-        "PASS",
+        # Allowed, with a note on the title rule for the agent.
+        "REMINDER",
         f'gh pr edit 1 -R TYPO3-Documentation/render-guides --body "{WRAPPED}"',
     ),
     (

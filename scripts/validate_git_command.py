@@ -238,6 +238,9 @@ PR_URL = re.compile(r"(?:^|\s)https?://([^/\s]+/[^/\s]+/[^/\s]+)/pull/\d+")
 # A redirection such as 2>&1 or &>file is no chain: its & is removed first.
 REDIRECTION = re.compile(r">&|&>")
 CHAIN = re.compile(r"[;&|\n]")
+# The PR title becomes the summary line, and GitHub appends " (#NNNN)" to it:
+# 8 characters for a four-digit number.
+TITLE_SUFFIX = len(" (#1234)")
 # The same URL in quotes right after the verb, read from the unmasked command.
 PR_URL_QUOTED = re.compile(
     r"gh\s+pr\s+edit\s+(['\"])https?://([^/\s'\"]+/[^/\s'\"]+/[^/\s'\"]+)/pull/\d+\1",
@@ -273,8 +276,11 @@ def _repo_slug(spec: str) -> str:
 def _origin_repo(cwd: str) -> str | None:
     """owner/repo of the origin remote in `cwd`, or None when git cannot say."""
     try:
+        # The directory goes in as the working directory, not as an argument:
+        # it comes from the hook payload.
         p = subprocess.run(
-            ["git", "-C", cwd, "remote", "get-url", "origin"],
+            ["git", "remote", "get-url", "origin"],
+            cwd=cwd,
             capture_output=True,
             text=True,
             timeout=8,
@@ -1794,6 +1800,27 @@ def _advisory_already_fired(data, name: str) -> bool:
     return False
 
 
+def commit_body_pr_note(cmd: str, cwd: str = "") -> str | None:
+    """The commit rules of a repository whose PR description is the commit body.
+
+    The title is not measured: reading it out of a shell command means reading
+    shell quoting, so the agent gets the rule instead of a verdict.
+    """
+    if not FORGE_BODY.search(cmd):
+        return None
+    limit = _commit_body_line_limit(cmd, cwd)
+    if limit is None:
+        return None
+    return (
+        "this repository squash-merges each pull request. The title, followed "
+        'by " (#NNNN)", becomes the summary line of the commit, and the '
+        "description becomes its body. Keep the title at "
+        f"{limit - TITLE_SUFFIX} characters or fewer and every line of the "
+        f"description at {limit} or fewer. The hook checks the description "
+        "lines but not the title."
+    )
+
+
 def advise(note: str) -> None:
     """Emit an advisory to both readers, leaving the permission flow alone.
 
@@ -1889,7 +1916,9 @@ def main():
     # additionalContext is the field the model reads, and the model is who
     # has to pick the alternative. No permissionDecision: the permission flow
     # stays exactly as it would be without this hook.
-    note = rev_parse_short_many_revisions(command)
+    note = rev_parse_short_many_revisions(command) or commit_body_pr_note(
+        command, session
+    )
     if note:
         advise(note)
         return
