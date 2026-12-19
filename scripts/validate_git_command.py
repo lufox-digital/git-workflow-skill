@@ -235,6 +235,9 @@ REPO_OPTION = re.compile(r"(?:^|\s)(?:-R|--repo)(?=[=\s])")
 REPO_VALUE = re.compile(r"(?:=|\s+)(['\"]?)([^\s'\"]+)\1")
 # gh pr edit <url> takes the repository from the URL, not from the directory.
 PR_URL = re.compile(r"(?:^|\s)https?://([^/\s]+/[^/\s]+/[^/\s]+)/pull/\d+")
+# A redirection such as 2>&1 or &>file is no chain.
+REDIRECTION = re.compile(r"\d*>&\d*-?|&>>?|\d*>>?|\d*<")
+CHAIN = re.compile(r"[;&|\n]")
 # The same URL in quotes right after the verb, read from the unmasked command.
 PR_URL_QUOTED = re.compile(
     r"gh\s+pr\s+edit\s+(['\"])https?://([^/\s'\"]+/[^/\s'\"]+/[^/\s'\"]+)/pull/\d+\1",
@@ -295,9 +298,11 @@ def _commit_body_line_limit(cmd: str, cwd: str) -> int | None:
     """
     masked = _mask_quoted(cmd)
     verbs = [m.group(0) for m in FORGE_BODY.finditer(masked)]
-    # Exactly one description call: with several, each could name another
-    # repository, and the default rule is the safe answer.
+    # One simple command only. In a chain, an -R or a URL can belong to another
+    # call, and the default rule is the safe answer.
     if len(verbs) != 1 or not PR_DESCRIPTION_VERB.fullmatch(verbs[0]):
+        return None
+    if CHAIN.search(REDIRECTION.sub(" ", masked).rstrip()):
         return None
     option = REPO_OPTION.search(masked)
     if option:

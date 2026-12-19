@@ -440,6 +440,26 @@ class CommitBodyRepositories(unittest.TestCase):
         self.assertEqual("deny", decision(output))
         self.assertIn("hard-wrapped prose lines", output)
 
+    def test_a_chained_command_keeps_the_default_rule(self) -> None:
+        path = self.body(self.REAL_BODY)
+        for command in (
+            (
+                f"gh pr view 1 -R {self.LISTED} --json body && "
+                f"gh pr create -R o/r --title t --body-file {path}"
+            ),
+            f"cp -R a b && gh pr edit 1 -R {self.LISTED} --body-file {path}",
+            f"gh pr edit 1 -R {self.LISTED} --body-file {path} || true",
+        ):
+            with self.subTest(command):
+                output = self.hook(command)
+                self.assertEqual("deny", decision(output))
+                self.assertIn("hard-wrapped prose lines", output)
+
+    def test_a_redirection_is_no_chain(self) -> None:
+        path = self.body(self.REAL_BODY)
+        command = f"gh pr edit 1 -R {self.LISTED} --body-file {path} 2>&1"
+        self.assertEqual("", self.hook(command))
+
     def test_a_quoted_pull_request_url_names_the_repository(self) -> None:
         path = self.body("x" * 75 + "\n")
         listed_dir = self.repo_with_origin(

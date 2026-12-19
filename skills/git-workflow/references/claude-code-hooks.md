@@ -346,10 +346,10 @@ argument (in quotes only right after `gh pr edit`), else from the `origin` remot
 `GH_REPO`, `gh repo set-default` and a `cd` inside the command are not
 read, so pass `-R owner/repo` from a fork clone. When none of them
 names a listed repository, the default rule applies. It also applies
-when the command holds more than one call that posts a body, for example
-a chained `gh pr comment` or a second `gh pr edit`: comments and reviews
-do not become the commit, and a second call can name another
-repository. Like the
+to every chain: the relaxed rule needs a single `gh pr create` or
+`gh pr edit` with no `;`, `&&`, `||`, `|` or line break, because in a
+chain an `-R` or a URL can belong to another call, and a chained
+`gh pr comment` does not become the commit. Like the
 default rule, the check reads only a quoted `--body` literal and a
 `--body-file` that names a regular file. Write the description to a file
 and pass it with `--body-file <path>`: `-b`, `-F`, `--body-file -` and a
