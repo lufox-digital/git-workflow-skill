@@ -851,7 +851,10 @@ glab mr view <iid> -R https://<host>/<group>/<project> --output json --jq .targe
 Pass `-R`: unless the project root has a `.git` file that points at `.bare`
 (see advanced-git.md), neither CLI finds the repository from there. For
 glab, the full project URL names the host and keeps a nested group in one
-piece. On GitLab, use the `<iid>` for `<n>` below. Then:
+piece. On GitLab, use the `<iid>` for `<n>` below. `origin` below is the
+remote of the repository that holds the pull request; where `origin` is your
+own fork, use the remote that `git -C .bare remote -v` shows for
+`<owner>/<repo>` instead, in the fetches and in `origin/<base>`. Then:
 
 ```bash
 git -C .bare fetch origin +refs/heads/<base>:refs/remotes/origin/<base>  # works without a fetch refspec
