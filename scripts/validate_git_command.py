@@ -233,6 +233,8 @@ COMMIT_BODY_REPOS: dict[str, int] = {
 PR_DESCRIPTION_VERB = re.compile(r"gh\s+pr\s+(?:create|edit)", re.IGNORECASE)
 REPO_OPTION = re.compile(r"(?:^|\s)(?:-R|--repo)(?=[=\s])")
 REPO_VALUE = re.compile(r"(?:=|\s+)(['\"]?)([^\s'\"]+)\1")
+# gh pr edit <url> takes the repository from the URL, not from the directory.
+PR_URL = re.compile(r"(?:^|\s)https?://([^/\s]+/[^/\s]+/[^/\s]+)/pull/\d+")
 
 
 def _repo_slug(spec: str) -> str:
@@ -283,6 +285,8 @@ def _commit_body_line_limit(cmd: str, cwd: str) -> int | None:
     if option:
         value = REPO_VALUE.match(cmd, option.end())
         repo = _repo_slug(value.group(2)) if value else None
+    elif url := PR_URL.search(masked):
+        repo = _repo_slug(url.group(1))
     else:
         # gh resolves the repository from the git remote of the directory the
         # command runs in, which is the session's directory.

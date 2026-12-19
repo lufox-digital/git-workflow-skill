@@ -341,19 +341,18 @@ every line of the description, also one that starts with `#`, which the
 hook skips. It does not check `--title`, although the title becomes the
 commit subject, and the squash appends a space and `(#NNNN)` to it:
 keep the title at 66 characters or fewer for a four-digit PR number. The
-repository comes from `-R`/`--repo`, else from the `origin` remote of
-the session's directory; `GH_REPO`, `gh repo set-default` and a `cd`
-inside the command are not read, so pass `-R owner/repo` from a fork
-clone. When neither
+repository comes from `-R`/`--repo`, else from a pull request URL
+argument, else from the `origin` remote of the session's directory;
+`GH_REPO`, `gh repo set-default` and a `cd` inside the command are not
+read, so pass `-R owner/repo` from a fork clone. When none of them
 names a listed repository, the default rule applies. It also applies
 when the same command holds any other forge call, for example a chained
 `gh pr comment`: comments and reviews do not become the commit. Like the
 default rule, the check reads only a quoted `--body` literal and a
 `--body-file` that names a regular file. Write the description to a file
 and pass it with `--body-file <path>`: `-b`, `-F`, `--body-file -` and a
-`$(cat <file>)` inside `--body` are not checked. A heredoc inside
-`--body "$(…)"` is checked like a literal, because its text stands
-between the quotes. `glab mr` descriptions
+`$(…)` inside `--body` are not checked reliably: the check reads a
+`--body` only up to its first double quote. `glab mr` descriptions
 (`--description`) are not read by this gate at all.
 
 A gate that denies also needs its threshold calibrated against a negative

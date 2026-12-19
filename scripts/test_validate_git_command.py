@@ -394,6 +394,21 @@ class CommitBodyRepositories(unittest.TestCase):
         output = self.hook(f'gh pr create --body "{inline}"')
         self.assertEqual("deny", decision(output))
 
+    def test_a_pull_request_url_names_the_repository(self) -> None:
+        path = self.body(self.REAL_BODY)
+        listed_dir = self.repo_with_origin(
+            "git@github.com:TYPO3-Documentation/render-guides.git"
+        )
+        # gh takes the repository from the URL, not from the directory.
+        output = self.hook(
+            f"gh pr edit https://github.com/o/r/pull/1 --body-file {path}",
+            cwd=listed_dir,
+        )
+        self.assertEqual("deny", decision(output))
+        self.assertIn("hard-wrapped prose lines", output)
+        url = f"https://github.com/{self.LISTED}/pull/1604"
+        self.assertEqual("", self.hook(f"gh pr edit {url} --body-file {path}"))
+
     def test_the_repository_comes_from_the_origin_remote(self) -> None:
         path = self.body(self.REAL_BODY)
         command = f"gh pr create --title x --body-file {path}"
