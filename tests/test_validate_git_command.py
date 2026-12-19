@@ -117,6 +117,18 @@ CASES = [
         "DENY",
         f'gh pr create --title x --body "{WRAPPED}\nFORGE_WRAP_GATE_OFF=1 here"',
     ),
+    # A repository whose PR description is its squash commit body takes the
+    # wrapped text its commit-msg hook asks for; a comment there does not.
+    (
+        "a commit-body repository takes a wrapped description",
+        "PASS",
+        f'gh pr edit 1 -R TYPO3-Documentation/render-guides --body "{WRAPPED}"',
+    ),
+    (
+        "a comment on that repository stays unwrapped",
+        "DENY",
+        f'gh pr comment 1 -R TYPO3-Documentation/render-guides --body "{WRAPPED}"',
+    ),
     (
         "one long line is what we want",
         "PASS",
