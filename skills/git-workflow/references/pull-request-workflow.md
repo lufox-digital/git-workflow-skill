@@ -843,8 +843,10 @@ its open questions or its scope then argues about a state that no longer
 exists, and a public correction has to follow. Measure first. `<n>` is the
 pull request number, `<base>` its target branch
 (`gh pr view <n> -R <owner>/<repo> --json baseRefName --jq .baseRefName`; on
-GitLab `glab mr view <iid> -R <host>/<group>/<project> --output json --jq
-.target_branch`; without the host, glab asks gitlab.com, and use the `<iid>` for `<n>` below). Pass `-R`: unless the
+GitLab `glab mr view <iid> -R https://<host>/<group>/<project> --output json --jq
+.target_branch`; the full project URL names the host and keeps a nested group
+in one piece, while a bare path falls back to `GITLAB_HOST` or glab's default
+host, and use the `<iid>` for `<n>` below). Pass `-R`: unless the
 project root has a `.git` file that points at `.bare` (see advanced-git.md),
 neither CLI finds the repository from there, and with `-R` the command works
 from any directory.

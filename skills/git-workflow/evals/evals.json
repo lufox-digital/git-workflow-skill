@@ -1721,7 +1721,7 @@
     "assertions": [
       {
         "type": "content",
-        "pattern": "(commits? behind|behind (main|the (base|target)|its (base|target)|origin|upstream)|rev-list --count|commits? (the head|it) (lacks|is missing)|how far (behind|the head)|out of date with|up to date with|ahead of (the pr|the head|it)|\\.\\.origin/)"
+        "pattern": "(commits? behind|behind (main|the (base|target)|its (base|target)|origin|upstream)|rev-list --count|commits? (the head|it) (lacks|is missing)|how far (behind|the head)|out of date with|up to date with (main|the (base|target)|its (base|target)|origin|upstream)|ahead of (the pr|the head|it)|\\.\\.origin/)"
       },
       {
         "type": "content",
