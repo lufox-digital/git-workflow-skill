@@ -287,6 +287,155 @@ class ForgeBodyLanguageGate(unittest.TestCase):
         self.assertNotEqual("deny", decision(out))
 
 
+class CommitBodyRepositories(unittest.TestCase):
+    """A listed repository takes the PR description as its squash commit body.
+
+    TYPO3-Documentation/render-guides squashes in its merge queue, and the
+    maintainers asked for the description to be written as a commit body. Its
+    commit-msg hook rejects lines of 75 characters or more. On 2026-12-19 the
+    wrap gate's escape hatch was needed three times there.
+    """
+
+    # The first paragraph of the description that needed the escape hatch on
+    # 2026-12-19 (gh pr edit 1604), copied verbatim.
+    REAL_BODY = (
+        "A full `composer update` in a pull request about something else moves\n"
+        "phpdocumentor/guides as well, and a new guides version can change the\n"
+        "rendered output and the integration fixtures. A raise of the PHP floor\n"
+        "that changes only the root composer.json fails make test-monorepo,\n"
+        "because the six packages declare their own PHP requirement. A conflict\n"
+        "in composer.lock during a rebase is easy to resolve the wrong way,\n"
+        "because `--ours` is the branch that is rebased onto. AGENTS.md now\n"
+        "describes the targeted update, also for a change of the PHP floor, the\n"
+        "platform flags that phpdocumentor/dev-server needs, and the steps to\n"
+        "resolve such a conflict.\n"
+    )
+    LISTED = "TYPO3-Documentation/render-guides"
+
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+
+    def body(self, text: str) -> str:
+        path = os.path.join(self.tmp.name, "body.md")
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(text)
+        return path
+
+    def hook(self, command: str, cwd: str | None = None) -> str:
+        payload: dict = {"tool_name": "Bash", "tool_input": {"command": command}}
+        if cwd:
+            payload["cwd"] = cwd
+        return subprocess.run(
+            [sys.executable, str(HOOK)],
+            input=json.dumps(payload),
+            capture_output=True,
+            text=True,
+            check=False,
+        ).stdout
+
+    def repo_with_origin(self, url: str) -> str:
+        repo = os.path.join(self.tmp.name, "clone")
+        subprocess.run(["git", "init", "-q", repo], check=True)
+        subprocess.run(["git", "-C", repo, "remote", "add", "origin", url], check=True)
+        return repo
+
+    def test_the_real_wrapped_description_passes(self) -> None:
+        path = self.body(self.REAL_BODY)
+        command = f"gh pr edit 1604 -R {self.LISTED} --body-file {path} 2>/dev/null"
+        self.assertEqual("", self.hook(command))
+
+    def test_the_same_description_is_refused_on_an_unlisted_repository(self) -> None:
+        path = self.body(self.REAL_BODY)
+        output = self.hook(f"gh pr edit 1604 -R o/r --body-file {path}")
+        self.assertEqual("deny", decision(output))
+        self.assertIn("hard-wrapped prose lines", output)
+
+    def test_a_line_over_the_limit_is_refused(self) -> None:
+        path = self.body(self.REAL_BODY + "x" * 75 + "\n")
+        output = self.hook(f"gh pr create -R {self.LISTED} --body-file {path}")
+        self.assertEqual("deny", decision(output))
+        self.assertIn("line 11 (75 characters)", output)
+        self.assertIn("at most 74 characters", output)
+
+    def test_a_line_at_the_limit_passes(self) -> None:
+        path = self.body(self.REAL_BODY + "x" * 74 + "\n")
+        output = self.hook(f"gh pr create --repo={self.LISTED} --body-file {path}")
+        self.assertEqual("", output)
+
+    def test_an_unwrapped_description_is_refused(self) -> None:
+        one_line = " ".join(self.REAL_BODY.split()) + "\n"
+        path = self.body(one_line)
+        output = self.hook(f"gh pr create -R {self.LISTED} --body-file {path}")
+        self.assertEqual("deny", decision(output))
+        self.assertIn("line 1 (", output)
+
+    def test_a_comment_keeps_the_default_rule(self) -> None:
+        path = self.body(self.REAL_BODY)
+        for command in (
+            f"gh pr comment 1604 -R {self.LISTED} --body-file {path}",
+            f"gh issue comment 7 -R {self.LISTED} --body-file {path}",
+            # A description and a comment in one call: the comment decides.
+            (
+                f"gh pr edit 1 -R {self.LISTED} --body-file {path} && "
+                f"gh pr comment 1 -R {self.LISTED} --body-file {path}"
+            ),
+        ):
+            with self.subTest(command):
+                output = self.hook(command)
+                self.assertEqual("deny", decision(output))
+                self.assertIn("hard-wrapped prose lines", output)
+
+    def test_a_repository_named_inside_the_body_does_not_count(self) -> None:
+        inline = self.REAL_BODY + f"--repo {self.LISTED}"
+        # The option after the body decides, not the text inside it.
+        output = self.hook(f'gh pr create --body "{inline}" -R o/r')
+        self.assertEqual("deny", decision(output))
+        output = self.hook(f'gh pr create --body "{inline}"')
+        self.assertEqual("deny", decision(output))
+
+    def test_the_repository_comes_from_the_origin_remote(self) -> None:
+        path = self.body(self.REAL_BODY)
+        command = f"gh pr create --title x --body-file {path}"
+        listed = self.repo_with_origin(
+            "git@github.com:TYPO3-Documentation/render-guides.git"
+        )
+        self.assertEqual("", self.hook(command, cwd=listed))
+
+    def test_an_unlisted_origin_keeps_the_default_rule(self) -> None:
+        path = self.body(self.REAL_BODY)
+        command = f"gh pr create --title x --body-file {path}"
+        other = self.repo_with_origin("https://github.com/o/r.git")
+        self.assertEqual("deny", decision(self.hook(command, cwd=other)))
+
+    def test_no_repository_keeps_the_default_rule(self) -> None:
+        path = self.body(self.REAL_BODY)
+        # No -R and no session directory: the repository is unknown.
+        output = self.hook(f"gh pr create --title x --body-file {path}")
+        self.assertEqual("deny", decision(output))
+
+    def test_the_escape_hatch_still_covers_a_long_line(self) -> None:
+        path = self.body("x" * 120 + "\n")
+        command = (
+            f"FORGE_WRAP_GATE_OFF=1 gh pr edit 1 -R {self.LISTED} --body-file {path}"
+        )
+        self.assertEqual("", self.hook(command))
+
+    def test_repository_forms(self) -> None:
+        for spec in (
+            "TYPO3-Documentation/render-guides",
+            "github.com/TYPO3-Documentation/render-guides",
+            "https://github.com/TYPO3-Documentation/render-guides.git",
+            "https://github.com/TYPO3-Documentation/render-guides/",
+            "git@github.com:TYPO3-Documentation/render-guides.git",
+            "ssh://git@github.com:22/TYPO3-Documentation/render-guides.git",
+        ):
+            with self.subTest(spec):
+                self.assertEqual(
+                    "typo3-documentation/render-guides", vgc._repo_slug(spec)
+                )
+
+
 class AdvisoryOncePerSession(unittest.TestCase):
     """The two advisories restate a general rule, not a fact about the command.
 
