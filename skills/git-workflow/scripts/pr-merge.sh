@@ -1036,7 +1036,7 @@ if [ "$RC" -ne 0 ]; then
   # that happened is reported as merged; every other answer, a failed read
   # included, keeps the failure.
   GOT=""
-  if Q=$(outcome); then
+  if Q=$(outcome "$WAIT_READ_MAX"); then
     GOT=$(printf '%s' "$Q" | jq -r '.data.repository.pullRequest.state // empty' 2>/dev/null)
   fi
   if [ "$GOT" = "MERGED" ]; then

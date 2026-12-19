@@ -435,6 +435,20 @@ out=$(run); rc=$?
 err=$(cat "$STUB_DIR/err")
 check "exit code" "2" "$rc"
 says "keeps the failure" "559 failed: EOF" "$err"
+
+# The read-back after a failed merge call is bounded like the reads of --wait:
+# a read that hangs ends after 15 s as a failed read.
+echo "case 28: merge call exits 1, read-back hangs — cut off, failed, exit 2"
+make_status false; make_gh; reset
+echo "EOF" > "$STUB_DIR/merge_fail"
+make_pr graphql.json MERGED false -
+echo "1 30" > "$STUB_DIR/slow"
+t0=$SECONDS
+out=$(run); rc=$?
+took=$((SECONDS - t0))
+rm -f "$STUB_DIR/slow"
+check "exit code" "2" "$rc"
+if [ "$took" -le 20 ]; then echo "  ok   stopped after $took seconds"; else echo "  FAIL ran $took seconds, expected about 15"; fail=1; fi
 rm -f "$STUB_DIR/merge_fail"
 
 if [ "$fail" -eq 0 ]; then
