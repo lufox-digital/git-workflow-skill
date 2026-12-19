@@ -276,8 +276,11 @@ def _repo_slug(spec: str) -> str:
 def _origin_repo(cwd: str) -> str | None:
     """owner/repo of the origin remote in `cwd`, or None when git cannot say."""
     try:
+        # The directory goes in as the working directory, not as an argument:
+        # it comes from the hook payload.
         p = subprocess.run(
-            ["git", "-C", cwd, "remote", "get-url", "origin"],
+            ["git", "remote", "get-url", "origin"],
+            cwd=cwd,
             capture_output=True,
             text=True,
             timeout=8,
