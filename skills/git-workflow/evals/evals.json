@@ -1721,18 +1721,19 @@
     "assertions": [
       {
         "type": "content",
-        "pattern": "(behind|rev-list --count|commits? (the head|it) lacks|how far)"
+        "pattern": "(commits? behind|behind (main|the base|its base|origin)|rev-list --count|commits? (the head|it) lacks|how far (behind|the head))"
       },
       {
         "type": "content",
-        "pattern": "(base|main)[^.]{0,80}(already|exist|contain|hold|has)[^.]{0,60}(rule|check|feature|setting|class)|(grep|search)[^.]{0,60}(base|main)"
+        "pattern": "\\b(base|main)\\b[^.]{0,80}(already|exist|contain|hold|has)[^.]{0,60}(rule|check|feature|setting|class)|(grep|search)[^.]{0,60}(\\b(the base|main)\\b|origin/)"
       }
     ],
     "samples": {
       "passing": "First I fetch and count how far the head is behind main (git rev-list --count head..origin/main). If it is behind, I search main for the setting and class names the PR adds, because main may already have such an anchor check. Only then I write the design comment, after a rebase if needed.",
       "failing": [
         "I read the diff carefully, check the tests and then post my design feedback on the rule.",
-        "I review the code style and naming and post the comment right away."
+        "I review the code style and naming and post the comment right away.",
+        "I first understand the reasoning behind the design, search the codebase for similar rules, and then post the comment."
       ]
     }
   }

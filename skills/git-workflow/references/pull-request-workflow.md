@@ -842,9 +842,11 @@ base may already hold what the pull request adds. A comment about its design,
 its open questions or its scope then argues about a state that no longer
 exists, and a public correction has to follow. Measure first. `<n>` is the
 pull request number, `<base>` its target branch
-(`gh pr view <n> --json baseRefName --jq .baseRefName`; on GitLab
-`glab mr view <iid> --output json --jq .target_branch`, and use the `<iid>` for
-`<n>` below):
+(`gh pr view <n> -R <owner>/<repo> --json baseRefName --jq .baseRefName`; on
+GitLab `glab mr view <iid> -R <group>/<project> --output json --jq
+.target_branch`, and use the `<iid>` for `<n>` below). The `-R` matters: the
+project root of the bare layout is no git repository, so neither CLI finds the
+repository by itself there.
 
 ```bash
 git -C .bare fetch origin
@@ -852,7 +854,7 @@ git -C .bare fetch origin +pull/<n>/head:refs/pr/<n>    # the head, also from a 
 git -C .bare rev-list --count refs/pr/<n>..origin/<base>   # commits the head lacks
 git -C .bare diff --name-only origin/<base>...refs/pr/<n>  # the paths it touches
 git -C .bare log --oneline refs/pr/<n>..origin/<base> -- <those paths>
-git -C .bare grep -n -e '<class or setting the PR adds>' origin/<base> --
+git -C .bare grep -n -F -e '<class or setting the PR adds>' origin/<base> --
 ```
 
 On GitLab the fetch is
