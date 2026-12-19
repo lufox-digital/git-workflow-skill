@@ -1030,6 +1030,21 @@ fi
 
 OUT=$("${CMD[@]}" 2>&1); RC=$?
 if [ "$RC" -ne 0 ]; then
+  # A non-zero exit is no proof that nothing landed. `gh pr merge` can exit 1
+  # after GitHub has merged the PR, for example with the bare output "EOF" when
+  # the connection closes after the merge. The PR is read back once, so a merge
+  # that happened is reported as merged; every other answer, a failed read
+  # included, keeps the failure.
+  GOT=""
+  if Q=$(outcome); then
+    GOT=$(printf '%s' "$Q" | jq -r '.data.repository.pullRequest.state // empty' 2>/dev/null)
+  fi
+  if [ "$GOT" = "MERGED" ]; then
+    printf 'pr-merge: %s#%s merged (%s)\n' "$REPO" "$PR" "$METHOD"
+    printf 'pr-merge: note: gh pr merge exited %s with "%s", but the PR reads back as merged\n' \
+      "$RC" "$(printf '%s' "$OUT" | tr '\n' ' ')" >&2
+    exit 0
+  fi
   printf 'pr-merge: %s#%s failed: %s\n' "$REPO" "$PR" "$(printf '%s' "$OUT" | tr '\n' ' ')" >&2
   exit 2
 fi

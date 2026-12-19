@@ -83,6 +83,8 @@ make_gh() {
 #!/usr/bin/env bash
 printf '%s\n' "\$1 \$2" >> "$STUB_DIR/calls.log"
 if [ "\$1 \$2" = "pr merge" ]; then
+  # A failing merge call: $STUB_DIR/merge_fail holds its output.
+  if [ -f "$STUB_DIR/merge_fail" ]; then cat "$STUB_DIR/merge_fail"; exit 1; fi
   echo "Merging pull request #559"
   exit 0
 fi
@@ -402,6 +404,38 @@ took=$((SECONDS - t0))
 rm -f "$STUB_DIR/slow"
 check "exit code" "2" "$rc"
 if [ "$took" -le 20 ]; then echo "  ok   stopped after $took seconds"; else echo "  FAIL ran $took seconds, expected about 15"; fail=1; fi
+
+# `gh pr merge` can exit non-zero after GitHub merged the PR (the bare output
+# "EOF" when the connection closes after the merge). The PR is read back once.
+echo "case 25: merge call exits 1 with EOF, PR reads back MERGED — merged, exit 0"
+make_status false; make_gh; reset
+echo "EOF" > "$STUB_DIR/merge_fail"
+make_pr graphql.json MERGED false -
+out=$(run); rc=$?
+err=$(cat "$STUB_DIR/err")
+check "exit code" "0" "$rc"
+says "reports merged" "559 merged (--merge)" "$out"
+says "names the exit status" "gh pr merge exited 1 with \"EOF\"" "$err"
+says_not "no failure line" "failed:" "$err"
+
+echo "case 26: merge call exits 1, PR reads back OPEN — failed, exit 2"
+make_status false; make_gh; reset
+echo "Pull request is not mergeable" > "$STUB_DIR/merge_fail"
+make_pr graphql.json OPEN false -
+out=$(run); rc=$?
+err=$(cat "$STUB_DIR/err")
+check "exit code" "2" "$rc"
+says "keeps the failure" "559 failed: Pull request is not mergeable" "$err"
+says_not "claims no merge" "merged" "$out"
+
+echo "case 27: merge call exits 1, read-back fails — failed, exit 2"
+make_status false; make_gh; reset
+echo "EOF" > "$STUB_DIR/merge_fail"
+out=$(run); rc=$?
+err=$(cat "$STUB_DIR/err")
+check "exit code" "2" "$rc"
+says "keeps the failure" "559 failed: EOF" "$err"
+rm -f "$STUB_DIR/merge_fail"
 
 if [ "$fail" -eq 0 ]; then
     echo "all pass"
