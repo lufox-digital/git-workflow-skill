@@ -835,6 +835,47 @@ had `READ` access and could merge nothing. An unknown permission keeps the
 previous advice; GitHub returns none for a GitHub App token such as
 `GITHUB_TOKEN` in Actions.
 
+### Before you comment on a pull request's design, measure its base
+
+A pull request that waited a long time is often far behind its base, and the
+base may already hold what the pull request adds. A comment about its design,
+its open questions or its scope then argues about a state that no longer
+exists, and a public correction has to follow. Measure first. `<n>` is the
+pull request number, `<base>` its target branch
+(`gh pr view <n> --json baseRefName --jq .baseRefName`; on GitLab
+`glab mr view <iid> --output json --jq .target_branch`, and use the `<iid>` for
+`<n>` below):
+
+```bash
+git -C .bare fetch origin
+git -C .bare fetch origin +pull/<n>/head:refs/pr/<n>    # the head, also from a fork
+git -C .bare rev-list --count refs/pr/<n>..origin/<base>   # commits the head lacks
+git -C .bare diff --name-only origin/<base>...refs/pr/<n>  # the paths it touches
+git -C .bare log --oneline refs/pr/<n>..origin/<base> -- <those paths>
+git -C .bare grep -n -e '<class or setting the PR adds>' origin/<base> --
+```
+
+On GitLab the fetch is
+`git -C .bare fetch origin +merge-requests/<iid>/head:refs/pr/<iid>`. The `+`
+lets a second fetch follow a force-pushed head. A local
+branch of the same name is no substitute: it may be stale, and for a
+stranger's pull request it does not exist.
+
+- **A count of 0 and no grep hit:** the design comment can rest on the
+  current head.
+- **The head is behind:** read the base's commits on those paths, and search
+  the base for each class, setting or option name the pull request
+  introduces.
+- **A hit:** settle it before the comment. Say in the comment that
+  `origin/<base>` already has that name, and link the commit or pull request
+  that added it. On your own branch, rebase and check whether the pull
+  request still needs that part; on someone else's, ask the author to.
+
+On TYPO3-Documentation/render-guides#1295 the head was 196 commits behind
+`main`, and `main` already had the anchor check the comment discussed
+(TYPO3-Documentation/render-guides#1465, with a per-page switch). The rebase
+after the comment found it, and the comment needed a correction.
+
 ### Taking over a contributor's fork pull request (#308)
 
 A contributor opens a pull request from their fork, CI cannot be satisfied from
