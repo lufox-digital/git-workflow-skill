@@ -153,7 +153,11 @@ Afterwards it reads the PR back and reports only what it observed — `merged`
 when the state says so, `queued` when the PR really holds a queue entry, and a
 failure with exit 2 otherwise. `gh pr merge` exiting 0 proves nothing on a
 merge-queue repo; see *A pending auto-merge request silently swallows the
-enqueue* below.
+enqueue* below. A non-zero exit proves nothing either: `gh pr merge` can exit 1
+with the bare output `EOF` after GitHub merged the PR. After a non-zero exit
+the script reads the PR once and reports `merged` with exit 0 when it reads
+back as merged; any other answer, a failed read included, stays a failure with
+exit 2.
 
 Both of those are silent traps for a hand-written `gh pr merge --merge
 --delete-branch`. A repository with `allow_merge_commit: false` answers
