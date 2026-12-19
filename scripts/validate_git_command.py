@@ -221,11 +221,11 @@ WRAP_GATE_OFF = re.compile(
 
 # Repositories whose pull request description becomes the commit message on
 # the default branch (the merge queue squashes with the PR title and
-# description), mapped to the longest line their commit-msg hook accepts.
+# description), mapped to the line limit of their commit-msg hook.
 # There a wrapped description is the project rule, so the gate checks the line
 # length instead. Keys are lower-case owner/repo.
 COMMIT_BODY_REPOS: dict[str, int] = {
-    # tools/githook-templates/commit-msg rejects 75 characters or more.
+    # tools/githook-templates/commit-msg reports lines of 75 characters or more.
     "typo3-documentation/render-guides": 74,
 }
 # Only the description becomes the commit: a comment or a review on the same
@@ -300,7 +300,7 @@ def _commit_body_too_long(name: str, text: str, limit: int) -> str | None:
         shown += f" and {len(long_lines) - 5} more"
     return (
         f"{name} is the commit body of this repository's squash merge, and its "
-        f"commit-msg hook allows at most {limit} characters per line: {shown}. "
+        f"commit-msg hook reports lines over {limit} characters: {shown}. "
         f"Wrap the description at {limit} characters or fewer, as a commit "
         "body with its trailers."
     )

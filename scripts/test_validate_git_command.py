@@ -292,7 +292,7 @@ class CommitBodyRepositories(unittest.TestCase):
 
     TYPO3-Documentation/render-guides squashes in its merge queue, and the
     maintainers asked for the description to be written as a commit body. Its
-    commit-msg hook rejects lines of 75 characters or more. On 2026-12-19 the
+    commit-msg hook reports lines of 75 characters or more. On 2026-12-19 the
     wrap gate's escape hatch was needed three times there.
     """
 
@@ -356,7 +356,7 @@ class CommitBodyRepositories(unittest.TestCase):
         output = self.hook(f"gh pr create -R {self.LISTED} --body-file {path}")
         self.assertEqual("deny", decision(output))
         self.assertIn("line 11 (75 characters)", output)
-        self.assertIn("at most 74 characters", output)
+        self.assertIn("lines over 74 characters", output)
 
     def test_a_line_at_the_limit_passes(self) -> None:
         path = self.body(self.REAL_BODY + "x" * 74 + "\n")
