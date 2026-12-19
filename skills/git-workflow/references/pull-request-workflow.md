@@ -843,14 +843,14 @@ its open questions or its scope then argues about a state that no longer
 exists, and a public correction has to follow. Measure first. `<n>` is the
 pull request number, `<base>` its target branch
 (`gh pr view <n> -R <owner>/<repo> --json baseRefName --jq .baseRefName`; on
-GitLab `glab mr view <iid> -R <group>/<project> --output json --jq
-.target_branch`, and use the `<iid>` for `<n>` below). Pass `-R`: unless the
+GitLab `glab mr view <iid> -R <host>/<group>/<project> --output json --jq
+.target_branch`; without the host, glab asks gitlab.com, and use the `<iid>` for `<n>` below). Pass `-R`: unless the
 project root has a `.git` file that points at `.bare` (see advanced-git.md),
 neither CLI finds the repository from there, and with `-R` the command works
 from any directory.
 
 ```bash
-git -C .bare fetch origin
+git -C .bare fetch origin +refs/heads/<base>:refs/remotes/origin/<base>  # works without a fetch refspec
 git -C .bare fetch origin +pull/<n>/head:refs/pr/<n>    # the head, also from a fork
 git -C .bare rev-list --count refs/pr/<n>..origin/<base>   # commits the head lacks
 git -C .bare diff --name-only origin/<base>...refs/pr/<n>  # the paths it touches

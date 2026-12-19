@@ -38,7 +38,7 @@ Releases: `github-release`. BLOCKED-PR diagnosis: `github-project`.
 |-----------|-----------------|
 | `references/merge-dependencies.md` | Prerequisite discovery, stacked PR/MR safeguards, GitLab CE discussion gates and native dependencies |
 | `references/commit-conventions.md` | Conventional commits, DCO sign-off |
-| `references/pull-request-workflow.md` | PR merge gate, signed rebase, posting a review with inline suggestions, a recurring review round over outside contributors' PRs, writing or updating the PR body, merging a stack, sibling PRs that change checks or output |
+| `references/pull-request-workflow.md` | PR merge gate, signed rebase, posting a review with inline suggestions, a recurring review round over outside contributors' PRs, writing or updating the PR body, merging a stack, sibling PRs that change checks or output, commenting on the design of a PR that waited long (measure its base first) |
 | `references/ci-cd-integration.md` | CI watching, git mirrors |
 | `references/advanced-git.md` | Rebase (incl. non-interactive `rebase -i`), cherry-pick, bisect, stash, worktrees, reflog, hanging push/fetch (SSH mux), parsing git output in a script (flags that pin diff/log/status output against user config), fetching one branch in a single-branch clone (refspec), deleting a whole local repository or freeing disk space |
 | `references/github-releases.md` | → `github-release` skill |
