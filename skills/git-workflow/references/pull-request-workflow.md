@@ -1343,6 +1343,26 @@ Constructed variants outside these do not count; the documentation states the
 limit instead. And before pushing a fix, probe the shapes the fix itself
 introduces -- that is where the next round's findings come from.
 
+A clean round says that this question found nothing, not that the change is
+clean. Measured on [TYPO3 change 98922](https://review.typo3.org/c/Packages/TYPO3.CMS/+/98922):
+rounds 4 and 5 ran with the same brief, whose list of accepted points grew each
+round, and both found nothing. The nine rounds after them found six more
+defects or weak tests, four of them already present in the code of round 5.
+What found them was a rebase onto a moved base and a different question.
+
+So, except for the small diffs with green gates that the section before this one
+covers, the loop ends when all four of these questions had a clean round on the
+same commit. Put two of them into each brief, and two rounds are enough:
+
+- behaviour on real input, including expired, disabled and repeated states;
+- security: who can reach this, and what does a retry or a replay do;
+- tests: for each test, which change of the code turns it red;
+- texts: does every sentence in messages, docs and the commit message hold,
+  also those about behaviour that existed before the change.
+
+Every later commit resets the count, a rebase and a text fix included. A round
+on a small delta is short.
+
 ### A PR body describes the branch it had, not the branch it has
 
 A body written months ago documents a state the branch has since left. Every
