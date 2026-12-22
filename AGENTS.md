@@ -24,6 +24,7 @@ Expert patterns for Git version control: branching, commits, collaboration, and 
 │   └── hooks.json                  # Hook configuration
 ├── scripts/
 │   ├── verify-harness.sh           # Harness consistency checker
+│   ├── deny_repl_pr_poll.py        # Refuses hand-written PR wait loops in REPL scripts
 │   └── validate_git_command.py     # Git command validator
 ├── .github/workflows/              # CI workflows (lint, release, auto-merge)
 ├── docs/                           # Architecture and planning docs
