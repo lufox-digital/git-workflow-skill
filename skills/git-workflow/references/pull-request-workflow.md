@@ -1360,8 +1360,11 @@ same commit. Put two of them into each brief, and two rounds are enough:
 - texts: does every sentence in messages, docs and the commit message hold,
   also those about behaviour that existed before the change.
 
-Every later commit resets the count, a rebase and a text fix included. A round
-on a small delta is short.
+Every later commit resets the count, a text fix included; a round on a small
+delta is short. A rebase keeps the count when `range-diff` shows every commit as
+`=` (see [After a rebase](#after-a-rebase-range-diff-is-what-says-the-review-still-holds))
+and the commits that came in from the base touch nothing this change calls or
+describes.
 
 ### A PR body describes the branch it had, not the branch it has
 
