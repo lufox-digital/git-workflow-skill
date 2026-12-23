@@ -699,7 +699,7 @@ is the honest expensive answer. The cheap one is to prove the patches did not
 change:
 
 ```bash
-git range-diff origin/main...<old-head> origin/main...<new-head>
+git range-diff origin/main..<old-head> origin/main..<new-head>
 ```
 
 Every commit printed with `=` is byte-identical in its patch; a `<`/`>` pair
