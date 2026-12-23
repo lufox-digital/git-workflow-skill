@@ -35,7 +35,9 @@ bash "$GW/scripts/pr-status.sh" -R owner/repo 123 --threads # every unresolved t
 The pull request can also be named together with its repository, as
 `owner/repo#123` (a form `gh` itself does not take) or
 `https://github.com/owner/repo/pull/123` (a trailing path such as `/files`,
-a query or a fragment is ignored). A GitLab merge request URL,
+a query or a fragment is ignored). Quote a URL that has a query: an unquoted
+`&` ends the command there, and every flag after it, `--dry-run` included, is
+lost. A GitLab merge request URL,
 `https://<host>/<group>/<project>/-/merge_requests/7`, works the same way.
 `-R` is then not needed; given as well, it must name the same repository,
 else the script exits 2 and names both. Any other argument that is not a
@@ -45,8 +47,9 @@ gets no argument and reads the PR of the current branch.) A repository with a
 character other than letters, digits, `.`, `_` and `-` exits 2 before a call too.
 `pr-merge.sh` takes the GitHub forms too and refuses a GitLab URL. A
 `https://github.com/…` URL always means github.com: with `GH_HOST` set to another
-host both scripts exit 2 before a call, while a number and `owner/repo#123` are
-read on the host that `gh` uses.
+host both scripts exit 2 before a call. A number and `owner/repo#123` are read on
+`GH_HOST`, or without it on the default host of `gh` (the only host it is logged
+in to, else github.com), not on the host of the checkout's remote.
 
 Two API calls (a third, admin-only, when the PR is review-blocked — it reads
 classic branch protection, whose review gates like `require_last_push_approval`
