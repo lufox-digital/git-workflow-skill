@@ -249,7 +249,11 @@ while true; do
 done
 ```
 
-Reach for `pr-status.sh --watch` (below) before writing such a loop. A
+Reach for `pr-status.sh --watch` (below) before writing such a loop. The
+plugin's hooks refuse most of them: `validate_git_command.py` in a Bash command,
+`deny_repl_pr_poll.py` in a REPL script when the loop waits 25 seconds or longer.
+A REPL loop that waits for something `--watch` does not know, such as a new head
+commit, passes with the comment `// pr-poll-ok: <reason>` in the script. A
 hand-rolled loop that reports a gate as settled has to meet four conditions,
 each of which a plausible loop skips:
 

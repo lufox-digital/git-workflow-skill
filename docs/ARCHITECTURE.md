@@ -31,7 +31,7 @@ The skill uses a layered content architecture:
    | Hook gates | `merge-gate.sh` | PreToolUse hook: denies `gh pr merge` while review threads are unresolved or the merge state is not `CLEAN` |
    | Hook gates | `conflict-marker-gate.py` | PreToolUse hook: denies `git commit` while staged content carries merge-conflict markers |
 
-   `pr-merge.sh` and `forgejo-merge.sh` are the only scripts that change remote state; `pr-sweep.sh` changes it only by calling `pr-merge.sh`. The hook gates are wired by the user (see `references/claude-code-hooks.md`); the plugin's own `hooks/hooks.json` runs `scripts/validate_git_command.py` from the repository root instead.
+   `pr-merge.sh` and `forgejo-merge.sh` are the only scripts that change remote state; `pr-sweep.sh` changes it only by calling `pr-merge.sh`. The hook gates are wired by the user (see `references/claude-code-hooks.md`); the plugin's own `hooks/hooks.json` runs `scripts/validate_git_command.py` and `scripts/deny_repl_pr_poll.py` from the repository root instead.
 
 ## Content Flow
 
