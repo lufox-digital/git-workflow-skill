@@ -244,6 +244,16 @@ run pr-status.sh https://gitlab.example.com/group/project/-/merge_requests/7
 says  "GH_HOST does not touch a GitLab URL" "projects/group%2Fproject/merge_requests/7" "$glablog"
 unset GH_HOST
 
+echo "case 14: a second positional argument is refused (owner/repo 123 without -R would read the checkout)"
+for script in pr-status.sh pr-merge.sh; do
+  for second in 123 lufox-digital/jira-skill#358; do
+    run "$script" lufox-digital/jira-skill "$second"
+    check "$script lufox-digital/jira-skill $second: exit status" "2" "$rc"
+    says  "$script lufox-digital/jira-skill $second: names both" "got lufox-digital/jira-skill and $second" "$err"
+    check "$script lufox-digital/jira-skill $second: no forge call" "" "$ghlog$glablog"
+  done
+done
+
 echo "case 13: pr-merge.sh makes its own gh calls on the host of the URL too"
 cp "$STUB/gh" "$MDIR/gh"
 : > "$WORK/gh.log"

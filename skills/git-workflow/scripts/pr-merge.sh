@@ -167,7 +167,10 @@ while [ $# -gt 0 ]; do
     --version) skill_version; exit 0 ;;
     -h|--help) awk 'NR>1 && /^#/ {sub(/^# ?/,""); print; next} NR>1 {exit}' "$0"; exit 0 ;;
     -*) die "unknown flag: $1" ;;
-    *)  PR="$1"; shift ;;
+    # owner/repo 123 without -R would otherwise drop the repository and act
+    # on 123 of the current checkout.
+    *)  [[ -z "$PR" ]] || die "one pull request only: got $(printf %q "$PR") and $(printf %q "$1"); a repository goes in -R"
+        PR="$1"; shift ;;
   esac
 done
 

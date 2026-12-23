@@ -42,8 +42,9 @@ lost. A GitLab merge request URL,
 `-R` is then not needed; given as well, it must name the same repository,
 else the script exits 2 and names both. Any other argument that is not a
 number, `'#123'` and a branch name included, exits 2 with the list of accepted
-forms, before a single API call. (Unquoted, `#123` is a shell comment: the script
-gets no argument and reads the PR of the current branch.) A repository with a
+forms, before a single API call. (Unquoted, `#123` starts a shell comment: the
+script gets neither the number nor any flag after it.) A second argument beside
+the PR exits 2 as well: `owner/repo 123` needs `-R`. A repository with a
 character other than letters, digits, `.`, `_` and `-` exits 2 before a call too.
 `pr-merge.sh` takes the GitHub forms too and refuses a GitLab URL. A
 `https://github.com/…` URL always means github.com: with `GH_HOST` set to another
