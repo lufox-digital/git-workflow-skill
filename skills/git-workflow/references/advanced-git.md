@@ -1412,6 +1412,11 @@ git -C .bare for-each-ref --format='delete %(refname)' refs/remotes/origin/gh-re
   | git -C .bare update-ref --stdin
 ```
 
+`remote.origin.fetch` then holds two values: read it with `--get-all`, because
+`--get` returns only the last one, and add or change a value by name, because
+the plain `git config remote.origin.fetch '+refs/heads/*:…'` of the bare-layout
+setup now fails with `cannot overwrite multiple values with a single value`.
+
 The cleanup is not optional. The negative refspec stops new queue refs from
 being fetched, and it also exempts the old ones from `--prune`, so a queue ref
 fetched before the config change stays until it is deleted by hand. Measured on git 2.56.1 in a
