@@ -43,8 +43,9 @@ ALLOWED = re.compile(r"//[ \t]*pr-poll-ok:[ \t]*\S")
 PR_STATUS = (
     Path(__file__).resolve().parents[1] / "skills/git-workflow/scripts/pr-status.sh"
 )
-SHELL_WAIT = re.compile(
-    r"\btimeout\s+(\d+)\s+tail\s+-f\s+/dev/null\b|(?:^|[;&|\n]\s*)sleep\s+(\d+)"
+SHELL_WAITS = (
+    re.compile(r"\btimeout\s+(\d+)\s+tail\s+-f\s+/dev/null\b"),
+    re.compile(r"(?:^|[;&|\n]\s*)sleep\s+(\d+)"),
 )
 # The milliseconds, when they are a plain number; any other value counts as long.
 JS_WAIT = re.compile(r"\bsleep\s*\(\s*(?:(\d+)\s*\))?")
@@ -135,7 +136,7 @@ def loop_spans(code: str) -> list[str]:
 def long_wait(span: str, shell: list[str]) -> bool:
     """True when the loop pauses for MIN_WAIT_SECONDS or longer."""
     js = (int(ms or MIN_WAIT_SECONDS * 1000) / 1000 for ms in JS_WAIT.findall(span))
-    sh = (int(a or b) for text in shell for a, b in SHELL_WAIT.findall(text))
+    sh = (int(s) for text in shell for wait in SHELL_WAITS for s in wait.findall(text))
     return any(seconds >= MIN_WAIT_SECONDS for seconds in (*js, *sh))
 
 
