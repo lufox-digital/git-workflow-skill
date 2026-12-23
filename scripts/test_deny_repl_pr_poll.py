@@ -91,6 +91,30 @@ class ReplPrPoll(unittest.TestCase):
             ),
         )
 
+    def test_the_shortest_refused_wait_is_25_seconds(self):
+        loop = "for (;;) { await $`gh pr view 1`; await sleep(%d); }"
+        self.assertEqual("deny", verdict(loop % 25000))
+        self.assertEqual("pass", verdict(loop % 24000))
+
+    def test_a_loop_body_without_braces_is_denied(self):
+        self.assertEqual(
+            "deny",
+            verdict(
+                "while (open) open = await $`sleep 60; gh pr status`.text(); done();"
+            ),
+        )
+
+    def test_the_message_keeps_the_wait_in_the_foreground(self):
+        payload = json.dumps({"tool_name": "REPL", "tool_input": {"code": REAL}})
+        out = subprocess.run(
+            [sys.executable, str(HOOK)],
+            input=payload,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        self.assertIn("--watch`.timeout(3700000)", out.stdout)
+
     def test_a_pause_between_pull_requests_passes(self):
         self.assertEqual(
             "pass",
