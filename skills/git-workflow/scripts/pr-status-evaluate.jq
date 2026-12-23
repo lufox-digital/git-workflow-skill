@@ -54,6 +54,7 @@
                 run_number: (.checkSuite.workflowRun.runNumber // null),
                 workflow: (.checkSuite.workflowRun.workflow.databaseId // null),
                 event: (.checkSuite.workflowRun.event // null),
+                run_created: (.checkSuite.workflowRun.createdAt // null),
                 suite_done: ((.checkSuite.status // "COMPLETED") == "COMPLETED"),
                 # A step under continue-on-error that fails leaves the job
                 # green and only a failure annotation on the run. On
@@ -600,7 +601,29 @@
           pending_required: ($pending_required|map(.name)),
           queued_required: ($queued_required|map(.name)),
           queued_minutes: $queued_minutes,
-          failing_urls: ($failing|map(.url))
+          failing_urls: ($failing|map(.url)),
+          # Failing rows of pull_request runs created before the newest commit
+          # on the base branch. Such a run checks out the merge ref of the
+          # moment it was created, PR plus the base of that moment, and a
+          # `gh run rerun` reuses that ref: a failure the base has fixed since
+          # comes back unchanged (lufox-digital/typo3-demo#599, composer audit
+          # red, fixed on main by #600, the rerun stayed red). The creation
+          # time of the run decides, not startedAt of the row: a rerun moves
+          # startedAt past the base commit and still tests the old base. Rows
+          # of other events and of other apps test no merge ref and are left
+          # out. Empty when the base tip is unreadable. A base fast-forwarded
+          # to older commits keeps their committedDate, and a merge queue does
+          # that with every merge commit it built, so this can miss a move; it
+          # does not report one that did not happen.
+          failing_before_base: (($p.baseRef.target.committedDate // null) as $bt
+                                | if $bt == null then []
+                                  else [$failing[] | select(.state != "NOSTART"
+                                          and .event == "pull_request"
+                                          and .run_created != null and .run_created < $bt) | .name]
+                                  end),
+          base_tip: (($p.baseRef.target // null)
+                     | if . == null or .oid == null then null
+                       else {oid: .oid[0:8], committed: .committedDate} end)
         },
         required_contexts: $required,
         rules_fetched: ($ok == 1),
@@ -976,6 +999,22 @@
     # decides which of the two ways below starts it.
     | ([$s.held_runs[]? | "\(.name) (event \(.event // "unknown"), triggered by \(.actor // "unknown"))"]
        | unique | join(", ")) as $held_names
+    # Appended to fix-ci and triage-ci when a failing run predates the base
+    # tip: a rerun would test the old merge ref again, a rebase tests the
+    # current base. See failing_before_base.
+    | (if ($s.checks.failing_before_base|length) > 0
+       then "; \($s.checks.failing_before_base|join(", ")) ran in a run created before the newest commit on \($s.base) (\($s.checks.base_tip.oid), \($s.checks.base_tip.committed)): a rerun tests the old merge ref again, "
+              + (if $branch_has_merges then "merge \($s.base) of \($s.repo) into the branch" else "rebase onto \($s.base) of \($s.repo)" end)
+              + " and push to test the current base"
+       else "" end) as $base_moved_why
+    # No command for a fork, where origin is usually the fork and its base
+    # branch may lag, nor for a branch with merge commits, which a linear
+    # rebase drops with any conflict resolution they carry.
+    | (if ($s.checks.failing_before_base|length) > 0
+          and ($s.cross_repository | not) and ($branch_has_merges | not)
+       # @sh: git allows shell characters in a branch name.
+       then {cmd:"git fetch origin \("\($s.base):refs/remotes/origin/\($s.base)"|@sh) && git rebase \("origin/\($s.base)"|@sh) && git push --force-with-lease"}
+       else {} end) as $base_moved_cmd
     | .next =
         (if $s.state != "OPEN" then
            {action:"none", why:"PR is \($s.state)"}
@@ -1002,8 +1041,8 @@
          # fix-ci and triage-ci name only failures somebody can fix; the
          # not-started rows next to them are named after the ladder.
          elif ($s.checks.failing_required_other|length) > 0 then
-           {action:"fix-ci", why:"required check(s) failing: \($s.checks.failing_required_other|join(", "))",
-            urls:$s.checks.failing_urls}
+           {action:"fix-ci", why:"required check(s) failing: \($s.checks.failing_required_other|join(", "))\($base_moved_why)",
+            urls:$s.checks.failing_urls} + $base_moved_cmd
          # Only once every required check has concluded. While one is still
          # running, a red non-required check is information: it cannot be what
          # keeps the gate shut yet, and returning an action here ends a --watch
@@ -1012,8 +1051,9 @@
            {action:"triage-ci", why:("non-required check(s) failing: \($s.checks.failing_other|join(", ")) — not merge-blocking on their own"
                                      + (if ($s.checks.failing_required|length) > 0
                                         then "; required not-started row(s) keep the gate shut"
-                                        else ", but UNSTABLE keeps the gate shut" end)),
-            urls:$s.checks.failing_urls}
+                                        else ", but UNSTABLE keeps the gate shut" end)
+                                     + $base_moved_why),
+            urls:$s.checks.failing_urls} + $base_moved_cmd
          elif $s.unresolved_threads > 0 then
            {action:"resolve-threads", why:"\($s.unresolved_threads) unresolved review thread(s)",
             threads:$s.threads}

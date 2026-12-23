@@ -239,7 +239,8 @@ same way:
    runner image, the workflow itself): its fix goes into a separate PR against
    the base, and the first PR names that PR as its prerequisite (see
    `references/merge-dependencies.md`). A different error in the same job stays
-   the PR's to fix; rerun the PR once the base fix has landed.
+   the PR's to fix. Once the base fix has landed, rebase the PR: a rerun tests
+   the old base again.
 
 Putting an inherited fix into the first PR widens its diff with work its
 reviewers did not ask for. Seen on phpbu: the dependency install failed on `main` as well, so its fix
