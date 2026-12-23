@@ -118,6 +118,16 @@ check "pushed but the PR still shows the old head: wait" wait \
       '(.next.why | test("not processed") and test("'"${SECOND:0:8}"'") and test("'"${FIRST:0:8}"'"))
        and (.next.cmd | test("--force-with-lease origin HEAD:refs/heads/f$"))'
 
+# git allows shell characters in a branch name; the re-push command quotes it.
+git -C "$WORK/clone" branch -m 'f;touch-INJ'
+git -C "$WORK/clone" push -q origin 'f;touch-INJ'
+jq '.data.repository.pullRequest.headRefName = "f;touch-INJ"' "$WORK/graphql.json" > "$WORK/g.tmp" && mv "$WORK/g.tmp" "$WORK/graphql.json"
+check "a branch name with a shell character is quoted in the re-push" wait \
+      '.next.cmd | endswith("--force-with-lease origin HEAD:refs/heads/f\\;touch-INJ")'
+git -C "$WORK/clone" push -q origin --delete 'f;touch-INJ'
+git -C "$WORK/clone" branch -m f
+graphql "$FIRST"
+
 # watch <name> <text the output must hold> <text it must not hold>
 watch() {
   local name="$1" want="$2" reject="$3" out

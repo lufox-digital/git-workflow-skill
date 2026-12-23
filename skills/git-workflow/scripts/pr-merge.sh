@@ -19,6 +19,9 @@
 #   pr-merge.sh                       # PR for the current branch
 #   pr-merge.sh 123
 #   pr-merge.sh -R owner/repo 123
+#   pr-merge.sh owner/repo#123        # or https://github.com/owner/repo/pull/123,
+#                                     # resolved by pr-status.sh; a GitLab
+#                                     # merge request URL is refused
 #   pr-merge.sh -R owner/repo 123 --dry-run   # print the command, run nothing
 #   pr-merge.sh -R owner/repo 123 --retarget-stacked
 #                                     # the repository deletes merged head
@@ -164,7 +167,10 @@ while [ $# -gt 0 ]; do
     --version) skill_version; exit 0 ;;
     -h|--help) awk 'NR>1 && /^#/ {sub(/^# ?/,""); print; next} NR>1 {exit}' "$0"; exit 0 ;;
     -*) die "unknown flag: $1" ;;
-    *)  PR="$1"; shift ;;
+    # owner/repo 123 without -R would otherwise drop the repository and act
+    # on 123 of the current checkout.
+    *)  [[ -z "$PR" ]] || die "one pull request only: got $(printf %q "$PR") and $(printf %q "$1"); a repository goes in -R"
+        PR="$1"; shift ;;
   esac
 done
 
@@ -187,11 +193,29 @@ CR_MARGIN="${PR_MERGE_CODERABBIT_MARGIN:-60}"
 
 # A GitLab merge request (host/group/project, #331) is read by pr-status.sh,
 # but this script merges with gh only. Refuse before anything is called and
-# name the command pr-status.sh prints for it.
+# name the command pr-status.sh prints for it, quoted with %q because the
+# argument has not been checked yet. The other PR reference forms
+# (owner/repo#N, a GitHub pull request URL) go to pr-status.sh as given, which
+# resolves them and reports the repository and number this script then uses.
+# The query and the fragment name nothing, so they are dropped first.
+PR_URL="${PR%%[?#]*}"
+if [[ "$PR_URL" =~ ^https?://github\.com/[^/]+/[^/]+/pull/[0-9]+(/.*)?$ ]]; then
+  # The link names its host, and gh would merge owner/repo#N on GH_HOST, or on
+  # the only host it is logged in to. Pinned here too, for the merge call.
+  [[ "$(printf '%s' "${GH_HOST:-github.com}" | tr '[:upper:]' '[:lower:]')" == github.com ]] \
+    || die "the URL names github.com, but GH_HOST is $(printf %q "$GH_HOST"); unset GH_HOST or pass the pull request of that host as owner/repo#N"
+  export GH_HOST=github.com
+  PR_URL=""
+fi
+case "$PR_URL" in
+  http://*/-/merge_requests/*|https://*/-/merge_requests/*)
+    die "$(printf %q "$PR") is a GitLab merge request; pr-merge.sh merges GitHub pull requests only. Read the gate with pr-status.sh $(printf %q "$PR") and run the cmd it prints on NEXT: merge" ;;
+  *) ;;
+esac
 case "$REPO" in
   */*/*)
     case "${REPO%%/*}" in
-      *.*) die "$REPO is a GitLab project; pr-merge.sh merges GitHub pull requests only. Read the gate with pr-status.sh -R $REPO ${PR:-<iid>} and run the cmd it prints on NEXT: merge" ;;
+      *.*) die "$(printf %q "$REPO") is a GitLab project; pr-merge.sh merges GitHub pull requests only. Read the gate with pr-status.sh -R $(printf %q "$REPO") $([[ -n "$PR" ]] && printf %q "$PR" || printf "<iid>") and run the cmd it prints on NEXT: merge" ;;
       *) ;;
     esac ;;
   *) ;;
