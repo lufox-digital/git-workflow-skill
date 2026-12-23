@@ -29,7 +29,10 @@
 # nothing extra.
 #
 # Usage:
-#   pr-status.sh                      # PR for the current branch
+#   pr-status.sh                      # PR for the current branch (GitHub, without
+#                                     # -R); exit 2 with the reason when the
+#                                     # branch has none, or several open ones,
+#                                     # or gh cannot tell
 #   pr-status.sh 123                  # PR number in the current repo
 #   pr-status.sh -R owner/repo 123
 #   pr-status.sh owner/repo#123       # the form pr-sweep.sh prints, or a URL:
@@ -281,6 +284,8 @@ is_ignored() { in_list "$IGNORE" "$1"; }
 
 while [ $# -gt 0 ]; do
   case "$1" in
+    # An unset variable in the caller ("$N") must not mean "the current branch".
+    "") die "empty argument; pass a pull request number, or, without -R, nothing for the pull request of the current branch" ;;
     -R|--repo)  need "$@"; REPO="$2"; shift 2 ;;
     --json)     JSON=1; shift ;;
     --watch)    WATCH=1; shift ;;
@@ -390,13 +395,68 @@ if [ "$FORGE" = "gitlab" ]; then
   [ -n "$PR" ] || die "pass the merge request number (iid) for $REPO"
   case "$PR" in *[!0-9]*) die "\"$PR\" is not a merge request number" ;; *) ;; esac
 fi
-if [ -z "$REPO" ]; then
-  REPO=$(gh repo view --json nameWithOwner --jq .nameWithOwner 2>/dev/null) \
-    || die "not in a repo; pass -R owner/repo"
-fi
+# gh_read <gh arguments>: stdout in GH_OUT, stderr as one line in GH_ERR.
+gh_read() {
+  local errf rc=0
+  errf=$(mktemp) || die "could not create a temporary file"
+  GH_OUT=$(gh "$@" 2>"$errf") || rc=$?
+  GH_ERR=$(tr -s '\n ' ' ' <"$errf" | sed 's/ $//'); rm -f "$errf"
+  return "$rc"
+}
+
+# current_branch_pr: REPO and PR of the current branch. gh pr view resolves
+# them, without --repo, which it accepts only with a number. A merge hook that
+# asks gh the same question then looks at the same pull request.
+current_branch_pr() {
+  local branch where url host owner others
+  branch=$(git branch --show-current 2>/dev/null) || branch=""
+  if ! gh_read pr view --json number,state,url,headRefName,headRepositoryOwner; then
+    git rev-parse --git-dir >/dev/null 2>&1 \
+      || die "not in a git checkout; pass -R owner/repo and the pull request number (gh: $GH_ERR)"
+    [[ -n "$branch" ]] \
+      || die "detached HEAD, so no branch names a pull request; pass the number (gh: $GH_ERR)"
+    case "$GH_ERR" in
+      *"none of the git remotes"*"known GitHub host"*)
+        die "no GitHub remote in this checkout; pass -R owner/repo and the number, or -R host/group/project and the iid for GitLab (gh: $GH_ERR)" ;;
+      *"no pull requests found"*) die "no pull request for the branch $branch; pass a number (gh: $GH_ERR)" ;;
+      *) die "gh could not read the pull request of the branch $branch (gh: $GH_ERR)" ;;
+    esac
+  fi
+  url=$(jq -r '.url // ""' <<<"$GH_OUT" 2>/dev/null) || url=""
+  [[ "$url" =~ ^https://([^/]+)/([A-Za-z0-9][A-Za-z0-9_-]*/[A-Za-z0-9._-]+)/pull/([0-9]+)$ ]] \
+    || die "gh pr view gave no pull request URL for the branch $branch (got: ${url:-nothing})"
+  host="${BASH_REMATCH[1]}"; REPO="${BASH_REMATCH[2]}"; PR="${BASH_REMATCH[3]}"
+  # gh pr view takes the host from the git remote, every gh api call below from
+  # GH_HOST or gh's logins: on two hosts the same owner/repo#N is two pull
+  # requests. Another host than github.com has to be named in GH_HOST.
+  where=$(printf '%s' "${GH_HOST:-github.com}" | tr '[:upper:]' '[:lower:]')
+  [[ "$host" == "$where" ]] \
+    || die "the pull request of the branch $branch is on $host, but GH_HOST is ${GH_HOST:-unset}; set GH_HOST=$host"
+  export GH_HOST="$host"
+  # One branch can carry several open pull requests, one per base branch, and
+  # gh pr view then picks one without saying so.
+  owner=$(jq -r '.headRepositoryOwner.login // ""' <<<"$GH_OUT")
+  branch=$(jq -r '.headRefName // ""' <<<"$GH_OUT")
+  gh_read pr list --repo "$REPO" --head "$branch" --state open --limit 100 \
+      --json number,baseRefName,headRepositoryOwner \
+    || die "could not list the open pull requests of the branch $branch (gh: $GH_ERR)"
+  others=$(jq -er --arg o "$owner" --argjson pr "$PR" '
+         [.[] | select((.headRepositoryOwner.login // "") == $o)]
+         | if all(.[]; .number == $pr) then ""
+           else map("#\(.number) into \(.baseRefName)") | join(", ") end' <<<"$GH_OUT" 2>/dev/null) \
+    || die "gh pr list gave no readable list for the branch $branch"
+  [[ -z "$others" ]] \
+    || die "more than one open pull request for the branch $branch: $others (gh pr view picked #$PR); pass the number"
+}
+
 if [ -z "$PR" ]; then
-  PR=$(gh pr view --repo "$REPO" --json number --jq .number 2>/dev/null) \
-    || die "no PR for the current branch; pass a number"
+  [ -z "$REPO" ] || die "-R $REPO needs a pull request number; only without -R is the pull request of the current branch read"
+  current_branch_pr
+fi
+if [ -z "$REPO" ]; then
+  gh_read repo view --json nameWithOwner --jq .nameWithOwner \
+    || die "gh could not name the repository of this directory; pass -R owner/repo (gh: $GH_ERR)"
+  REPO="$GH_OUT"
 fi
 OWNER="${REPO%%/*}"; NAME="${REPO##*/}"
 
@@ -1105,7 +1165,8 @@ render() {
 # checkout, or without such a remote, it is silent.
 local_head_sync() {
   local out="$1" head head_oid local_oid remote="" url want host r remote_oid note cmd why
-  if [[ "$(jq -r '.cross_repository' <<<"$out")" != "false" ]]; then
+  # A merged or closed pull request keeps its head: a later push is no lag.
+  if [[ "$(jq -r '.cross_repository' <<<"$out")" != "false" || "$(jq -r '.state' <<<"$out")" != "OPEN" ]]; then
     printf '%s\n' "$out"; return
   fi
   head=$(jq -r '.head' <<<"$out"); head_oid=$(jq -r '.headOid' <<<"$out")

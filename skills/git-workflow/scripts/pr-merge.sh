@@ -16,7 +16,10 @@
 # Squash is never used: it discards atomic commits and their signatures.
 #
 # Usage:
-#   pr-merge.sh                       # PR for the current branch
+#   pr-merge.sh                       # PR for the current branch: prints which
+#                                     # one that is, and refuses (exit 2) when
+#                                     # it is open and the local branch or HEAD
+#                                     # is not its head branch and commit
 #   pr-merge.sh 123
 #   pr-merge.sh -R owner/repo 123
 #   pr-merge.sh owner/repo#123        # or https://github.com/owner/repo/pull/123,
@@ -155,6 +158,8 @@ need() { [ $# -ge 2 ] && [ -n "${2:-}" ] || die "$1 requires a value"; }
 
 while [ $# -gt 0 ]; do
   case "$1" in
+    # An unset variable in the caller ("$N") must not mean "the current branch".
+    "") die "empty argument; pass a pull request number, or, without -R, nothing for the pull request of the current branch" ;;
     -R|--repo) need "$@"; REPO="$2"; shift 2 ;;
     --dry-run) DRY=1; shift ;;
     --self-reviewed) SELF_REVIEWED=1; shift ;;
@@ -225,6 +230,37 @@ command -v gh >/dev/null || die "gh not found"
 command -v jq >/dev/null || die "jq not found"
 [ -x "$SCRIPT_DIR/pr-status.sh" ] || die "pr-status.sh not found next to this script"
 
+# A call without a number merges what the current branch stands for, so the
+# commit the caller has checked out must be the one that is merged. Branch and
+# commit are read once, at the start: work in the checkout may go on while
+# --wait waits. The pull request is compared after every read, because it can
+# get a new head meanwhile.
+UNNAMED=0; LOCAL_HEAD=""; LOCAL_BRANCH=""
+if [[ -z "$PR" ]]; then
+  UNNAMED=1
+  LOCAL_HEAD=$(git rev-parse --verify -q HEAD 2>/dev/null) || LOCAL_HEAD=""
+  LOCAL_BRANCH=$(git branch --show-current 2>/dev/null) || LOCAL_BRANCH=""
+fi
+unnamed_check() {
+  local want
+  [[ "$UNNAMED" == "1" ]] || return 0
+  # Nothing is left to merge, and the gate says so itself.
+  [[ "$PRSTATE" != "MERGED" && "$PRSTATE" != "CLOSED" ]] || return 0
+  # With push.default=upstream gh takes the branch this one tracks, so a new
+  # branch on top of a release branch would stand for the release pull request.
+  [[ "$HEADREF" == "$LOCAL_BRANCH" ]] \
+    || die "not merging $REPO#$PR: no pull request was named, and its branch $HEADREF is not the local branch ${LOCAL_BRANCH:-(none)}. Name it if you mean it: pr-merge.sh -R $REPO $PR"
+  # Pushed, but GitHub still shows the old head: the gate answers wait for it,
+  # and the next read compares again. Not in the merge queue: the wait there
+  # reads no head, and what the queue merges is the old one.
+  if [[ "$INQUEUE" != "true" && "$(jq -r '.next.stale_head // false' <<<"$STATUS")" == "true" ]]; then
+    return 0
+  fi
+  want=$(jq -r '.headOid // ""' <<<"$STATUS")
+  [[ -n "$want" && "$want" == "$LOCAL_HEAD" ]] \
+    || die "not merging $REPO#$PR: no pull request was named, and the local HEAD ${LOCAL_HEAD:0:8} at the start of this call is not its head commit ${want:0:8}. Push or pull if needed and run this again, or name it: pr-merge.sh -R $REPO $PR"
+}
+
 # With "soft" (the re-reads of --wait), a failed read returns 1 and leaves
 # every variable as the previous read set it: one failed read is not a gate
 # state. Without it, a failed read ends the script with exit 2.
@@ -268,6 +304,7 @@ EOF
   fi
   STATUS=$st; ACTION=$a; WHY=$w; REPO=$r; PR=$p; QUEUE=$q; INQUEUE=$iq
   PRSTATE=$ps; METHODS=$m; CROSS=$c; DRAFT=$d; HEADREF=$h; BASEREF=$b
+  unnamed_check
 }
 
 # A draft is never merged, whatever its checks do. pr-status.sh answers wait for
@@ -288,6 +325,13 @@ draft_stop() {
 }
 
 read_status
+if [[ "$UNNAMED" == "1" ]]; then
+  # pr-status.sh accepts such a call only on GH_HOST, or on github.com without
+  # it; the gh calls here must go to the same host.
+  export GH_HOST="${GH_HOST:-github.com}"
+  printf 'pr-merge: no pull request named; the current branch resolves to %s#%s: %s\n' \
+    "$REPO" "$PR" "$(jq -r '(.title // "") | gsub("[[:cntrl:]]"; " ")' <<<"$STATUS")" >&2
+fi
 draft_stop
 
 # --self-reviewed clears a review demand that the author may satisfy in person.
@@ -1023,6 +1067,10 @@ if [ "${#RETARGET_CMDS[@]}" -gt 0 ]; then
 fi
 
 CMD=(gh pr merge "$PR" --repo "$REPO" "$METHOD")
+if [[ "$UNNAMED" == "1" ]]; then
+  # GitHub refuses the merge when the head moved after the last read.
+  CMD+=(--match-head-commit "$(jq -r '.headOid' <<<"$STATUS")")
+fi
 if [ "$QUEUE" != "true" ] && [ "$CROSS" != "true" ] && [ -z "$STACKED" ] && [ -z "$STACKED_UNKNOWN" ]; then
   CMD+=(--delete-branch)
 fi

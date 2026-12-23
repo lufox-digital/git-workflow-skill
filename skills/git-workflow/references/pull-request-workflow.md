@@ -62,6 +62,28 @@ this repo actually allows and a warning when a merge queue is active). The
 JSON form carries each unresolved thread's `threadId` *and* `commentId`, which
 is everything needed to reply and resolve without another query.
 
+Without `-R` and without a number, `pr-status.sh` and `pr-merge.sh` take the
+GitHub pull request of the current branch, the one `gh pr view` names. They exit
+2 with the reason, and with gh's error if there is one: outside a checkout, on a
+detached HEAD, when the branch has no pull request or several open ones, when
+the pull request is on another host than `GH_HOST` (github.com if unset), and
+when `gh` fails. When the only pull request of the branch is merged or closed,
+they report that one (`NEXT: none`).
+
+`pr-merge.sh` prints the pull request it resolved and refuses (exit 2) an open one
+that is not what you have checked out. If its head commit differs from the local
+HEAD, push or pull first. Right after a push to a branch of the same repository,
+while GitHub still shows the old head, it answers `wait` instead (exit 1, or it
+keeps waiting with `--wait`); for a pull request from a fork, or one already in
+the merge queue, it still refuses, so run it again later. If its head branch differs from the local branch, do not push: pass the number if
+you mean that pull request.
+
+Pass the number in scripts and whenever you mean a particular pull request. An
+empty `"$N"` is refused, but an unquoted empty `$N` and an unquoted `#123` are no
+argument for the shell and mean the current branch. After `#` the shell drops the
+flags as well, so `pr-merge.sh #123 --dry-run` merges the pull request of the
+current branch when its gate is open.
+
 To read what those threads say, use `--threads`. On a GitLab merge request
 (`-R host/group/project <iid>`) the id is the discussion id. It prints one
 block per unresolved thread: the thread id, `path:line` (the original line
