@@ -51,8 +51,7 @@ SHELL_WAITS = (
 )
 # The milliseconds, when they are a plain number; any other value counts as long.
 JS_WAIT = re.compile(r"\bsleep\s*\((?:\s*([\d_.eE]+)\s*\))?")
-TIMER_PERIOD = re.compile(r"^setInterval\b.*,\s*([^,()]*?)\s*,?\s*\)$", re.DOTALL)
-FOR_OF = re.compile(r"for\s*(?:await\s*)?\(\s*[^;]*?\sof\s")
+FOR_OF = re.compile(r"for\s*(?:await\s*)?\([^;()]*\sof\s")
 LOOP = re.compile(r"\b(?:for\s*(?:await\s*)?\(|while\s*\(|do\s*\{|setInterval\s*\()")
 SCRIPT_CONST = re.compile(r"\b([A-Za-z_$][\w$]*)\s*=\s*\0(\d+)\0")
 CLOSING = {"(": ")", "{": "}", "[": "]"}
@@ -78,16 +77,20 @@ def split_strings(code: str) -> tuple[str, list[tuple[bool, str]]]:
         elif ch in "'\"`":
             start = i + 1
             i = _string_end(code, i)
-            end = len(out)
-            while end and out[end - 1].isspace():
-                end -= 1
-            before = "".join(out[max(0, end - 2) : end])
-            strings.append((before.endswith(("$", "$(")), code[start : i - 1]))
+            strings.append((_after_dollar(out), code[start : i - 1]))
             out.append(f"\0{len(strings) - 1}\0")
         else:
             out.append(ch)
             i += 1
     return "".join(out), strings
+
+
+def _after_dollar(out: list[str]) -> bool:
+    """True when the code so far ends with $ or $(, whitespace aside."""
+    end = len(out)
+    while end and out[end - 1].isspace():
+        end -= 1
+    return "".join(out[max(0, end - 2) : end]).endswith(("$", "$("))
 
 
 def _string_end(code: str, i: int) -> int:
@@ -149,7 +152,10 @@ def _js_seconds(milliseconds: str) -> float:
 
 def long_wait(span: str, shell: list[str]) -> bool:
     """True when the loop pauses for MIN_WAIT_SECONDS or longer."""
-    js = [_js_seconds(ms) for ms in JS_WAIT.findall(span) + TIMER_PERIOD.findall(span)]
+    waits = JS_WAIT.findall(span)
+    if span.startswith("setInterval"):
+        waits.append(span.rstrip("), \t\n").rpartition(",")[2].strip())
+    js = [_js_seconds(ms) for ms in waits]
     sh = (int(s) for text in shell for wait in SHELL_WAITS for s in wait.findall(text))
     return any(seconds >= MIN_WAIT_SECONDS for seconds in (*js, *sh))
 
