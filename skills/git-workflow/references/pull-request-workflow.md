@@ -32,14 +32,17 @@ bash "$GW/scripts/pr-status.sh" -R owner/repo 123 --watch
 bash "$GW/scripts/pr-status.sh" -R owner/repo 123 --threads # every unresolved thread, readable
 ```
 
-The pull request can also be named the way `gh pr merge` takes it, with the
-repository in the argument: `owner/repo#123` or
+The pull request can also be named together with its repository, as
+`owner/repo#123` (a form `gh` itself does not take) or
 `https://github.com/owner/repo/pull/123` (a trailing path such as `/files`,
 a query or a fragment is ignored). A GitLab merge request URL,
 `https://<host>/<group>/<project>/-/merge_requests/7`, works the same way.
 `-R` is then not needed; given as well, it must name the same repository,
 else the script exits 2 and names both. Any other argument that is not a
-number exits 2 with the list of accepted forms, before a single API call.
+number, `'#123'` and a branch name included, exits 2 with the list of accepted
+forms, before a single API call. (Unquoted, `#123` is a shell comment: the script
+gets no argument and reads the PR of the current branch.) So does a repository with a character other
+than letters, digits, `.`, `_` and `-`.
 `pr-merge.sh` takes the GitHub forms too and refuses a GitLab URL.
 
 Two API calls (a third, admin-only, when the PR is review-blocked — it reads

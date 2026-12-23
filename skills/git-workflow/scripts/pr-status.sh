@@ -32,9 +32,9 @@
 #   pr-status.sh                      # PR for the current branch
 #   pr-status.sh 123                  # PR number in the current repo
 #   pr-status.sh -R owner/repo 123
-#   pr-status.sh owner/repo#123       # the forms gh pr merge takes; each one
+#   pr-status.sh owner/repo#123       # the form pr-sweep.sh prints, or a URL:
 #   pr-status.sh https://github.com/owner/repo/pull/123[/files]
-#                                     # names the repository too. With -R as
+#                                     # each names the repository too. With -R as
 #                                     # well, both must name the same one,
 #                                     # else exit 2; any other non-number
 #                                     # exits 2 and lists these forms
@@ -315,7 +315,7 @@ if [ "$THREADS" = "1" ]; then
   [ "$JSON" = "0" ] || die "--threads prints text only; it does not combine with --json"
 fi
 
-# The pull request may be named the way gh pr merge takes it, or by the URL a
+# The pull request may be named the way pr-sweep.sh prints it, or by the URL a
 # browser shows: owner/repo#N, https://github.com/owner/repo/pull/N[/…], or
 # https://host/group/project/-/merge_requests/N[/…] for GitLab. Each names the
 # repository as well. Anything else that is not a number is refused here:
