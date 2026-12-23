@@ -20,6 +20,7 @@
 # is which repository and number the first read asks for.
 
 set -uo pipefail
+unset GH_HOST
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SCRIPTS="$ROOT/skills/git-workflow/scripts"
@@ -196,6 +197,60 @@ says  "the merge command names the number" "pr merge 358 " "$out"
 says  "the merge command names the repository" "lufox-digital/jira-skill" "$out"
 lacks "the merge command does not carry the reference" "#358" "$out"
 lacks "dry-run merges nothing" "pr merge" "$(cat "$WORK/gh.log")"
+
+echo "case 11: a query or fragment that looks like a GitLab route does not change the forge"
+for u in "https://github.com/lufox-digital/jira-skill/pull/358?return_to=/-/merge_requests/9" \
+         "https://github.com/lufox-digital/jira-skill/pull/358#/-/merge_requests/9" \
+         "https://github.com/lufox-digital/jira-skill/pull/358/files?return_to=/-/merge_requests/9"; do
+  run pr-merge.sh "$u" --dry-run
+  github_read "pr-merge $u" lufox-digital jira-skill 358
+done
+run pr-merge.sh "https://gitlab.example.com/group/project/-/merge_requests/7?x=/pull/9" --dry-run
+says  "a GitLab URL with a query is still refused" "GitHub pull requests only" "$err"
+check "a GitLab URL with a query: no forge call" "" "$ghlog$glablog"
+
+echo "case 12: a github.com URL is read on github.com, whatever host gh would pick"
+URL=https://github.com/lufox-digital/jira-skill/pull/358
+# The gh stub of this case logs the host it is told to use.
+cat > "$STUB/gh" <<STUBEOF
+#!/usr/bin/env bash
+printf '%s host=%s\\n' "\$*" "\${GH_HOST-unset}" >> "$WORK/gh.log"
+exit 1
+STUBEOF
+for script in pr-status.sh pr-merge.sh; do
+  for host in enterprise.example.com 'x;y'; do
+    export GH_HOST="$host"
+    run "$script" "$URL"
+    check "$script, GH_HOST=$host: exit status" "2" "$rc"
+    says  "$script, GH_HOST=$host: names both hosts" "names github.com, but GH_HOST is $(printf %q "$host")" "$err"
+    check "$script, GH_HOST=$host: no forge call" "" "$ghlog$glablog"
+  done
+  export GH_HOST=GitHub.com
+  run "$script" "$URL"
+  says  "$script, GH_HOST in other case: reads the PR" "pr=358 " "$ghlog"
+  unset GH_HOST
+  run "$script" "$URL"
+  says  "$script, GH_HOST unset: pinned to github.com" "host=github.com" "$ghlog"
+  lacks "$script, GH_HOST unset: no call without the host" "host=unset" "$ghlog"
+  export GH_HOST=enterprise.example.com
+  run "$script" lufox-digital/jira-skill#358
+  says  "$script, owner/repo#N keeps the host of gh" "host=enterprise.example.com" "$ghlog"
+  run "$script" -R lufox-digital/jira-skill 358
+  says  "$script, a number keeps the host of gh" "host=enterprise.example.com" "$ghlog"
+  unset GH_HOST
+done
+export GH_HOST=enterprise.example.com
+run pr-status.sh https://gitlab.example.com/group/project/-/merge_requests/7
+says  "GH_HOST does not touch a GitLab URL" "projects/group%2Fproject/merge_requests/7" "$glablog"
+unset GH_HOST
+
+echo "case 13: pr-merge.sh makes its own gh calls on the host of the URL too"
+cp "$STUB/gh" "$MDIR/gh"
+: > "$WORK/gh.log"
+PATH="$MDIR:$PATH" "$MDIR/pr-merge.sh" "$URL" > /dev/null 2>&1
+ghlog=$(cat "$WORK/gh.log")
+says  "its gh calls carry github.com" "host=github.com" "$ghlog"
+lacks "none goes to the default host of gh" "host=unset" "$ghlog"
 
 if [[ "$fail" -ne 0 ]]; then echo "FAILED"; exit 1; fi
 echo "all passed"

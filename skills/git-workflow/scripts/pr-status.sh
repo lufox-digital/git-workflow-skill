@@ -322,6 +322,7 @@ fi
 # passed on, it reached GraphQL as the PR number and died as "Variable $pr of
 # type Int! was provided invalid value", naming owner/repo#owner/repo#N.
 PR_FORMS="a number, owner/repo#N, https://github.com/owner/repo/pull/N or https://<host>/<group>/<project>/-/merge_requests/N"
+lower() { local text="$1"; printf '%s' "$text" | tr '[:upper:]' '[:lower:]'; }
 case "$PR" in
   ''|*[!0-9]*)
     ref="$PR"; ref_repo=""
@@ -330,13 +331,17 @@ case "$PR" in
       ref_repo="${BASH_REMATCH[1]}"; PR="${BASH_REMATCH[2]}"
     elif [[ "$url" =~ ^https?://github\.com/([A-Za-z0-9][A-Za-z0-9_-]*/[A-Za-z0-9._-]+)/pull/([0-9]+)(/.*)?$ ]]; then
       ref_repo="${BASH_REMATCH[1]}"; PR="${BASH_REMATCH[2]}"
+      # gh sends its calls to GH_HOST, or without it to the only host it is
+      # logged in to, and there the same owner/repo#N is another pull request.
+      [[ "$(lower "${GH_HOST:-github.com}")" == github.com ]] \
+        || die "the URL names github.com, but GH_HOST is $(printf '%q' "$GH_HOST"); unset GH_HOST or pass the pull request of that host as owner/repo#N"
+      export GH_HOST=github.com
     elif [[ "$url" =~ ^https?://([A-Za-z0-9.-]+\.[A-Za-z0-9.-]+(:[0-9]+)?(/[A-Za-z0-9_.-]+){2,})/-/merge_requests/([0-9]+)(/.*)?$ ]]; then
       ref_repo="${BASH_REMATCH[1]}"; PR="${BASH_REMATCH[4]}"
     elif [[ -n "$ref" ]]; then
       die "\"$ref\" is not a pull request reference; pass $PR_FORMS"
     fi
     if [[ -n "$ref_repo" ]]; then
-      lower() { local text="$1"; printf '%s' "$text" | tr '[:upper:]' '[:lower:]'; }
       if [[ -n "$REPO" && "$(lower "$REPO")" != "$(lower "$ref_repo")" ]]; then
         die "-R names $REPO, but $ref names $ref_repo; pass one of them"
       fi

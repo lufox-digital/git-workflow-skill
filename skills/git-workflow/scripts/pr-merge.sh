@@ -194,7 +194,17 @@ CR_MARGIN="${PR_MERGE_CODERABBIT_MARGIN:-60}"
 # argument has not been checked yet. The other PR reference forms
 # (owner/repo#N, a GitHub pull request URL) go to pr-status.sh as given, which
 # resolves them and reports the repository and number this script then uses.
-case "$PR" in
+# The query and the fragment name nothing, so they are dropped first.
+PR_URL="${PR%%[?#]*}"
+if [[ "$PR_URL" =~ ^https?://github\.com/[^/]+/[^/]+/pull/[0-9]+(/.*)?$ ]]; then
+  # The link names its host, and gh would merge owner/repo#N on GH_HOST, or on
+  # the only host it is logged in to. Pinned here too, for the merge call.
+  [[ "$(printf '%s' "${GH_HOST:-github.com}" | tr '[:upper:]' '[:lower:]')" == github.com ]] \
+    || die "the URL names github.com, but GH_HOST is $(printf %q "$GH_HOST"); unset GH_HOST or pass the pull request of that host as owner/repo#N"
+  export GH_HOST=github.com
+  PR_URL=""
+fi
+case "$PR_URL" in
   http://*/-/merge_requests/*|https://*/-/merge_requests/*)
     die "$(printf %q "$PR") is a GitLab merge request; pr-merge.sh merges GitHub pull requests only. Read the gate with pr-status.sh $(printf %q "$PR") and run the cmd it prints on NEXT: merge" ;;
   *) ;;
