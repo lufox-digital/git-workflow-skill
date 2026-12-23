@@ -190,18 +190,19 @@ CR_MARGIN="${PR_MERGE_CODERABBIT_MARGIN:-60}"
 
 # A GitLab merge request (host/group/project, #331) is read by pr-status.sh,
 # but this script merges with gh only. Refuse before anything is called and
-# name the command pr-status.sh prints for it. The other PR reference forms
+# name the command pr-status.sh prints for it, quoted with %q because the
+# argument has not been checked yet. The other PR reference forms
 # (owner/repo#N, a GitHub pull request URL) go to pr-status.sh as given, which
 # resolves them and reports the repository and number this script then uses.
 case "$PR" in
   http://*/-/merge_requests/*|https://*/-/merge_requests/*)
-    die "$PR is a GitLab merge request; pr-merge.sh merges GitHub pull requests only. Read the gate with pr-status.sh $PR and run the cmd it prints on NEXT: merge" ;;
+    die "$(printf %q "$PR") is a GitLab merge request; pr-merge.sh merges GitHub pull requests only. Read the gate with pr-status.sh $(printf %q "$PR") and run the cmd it prints on NEXT: merge" ;;
   *) ;;
 esac
 case "$REPO" in
   */*/*)
     case "${REPO%%/*}" in
-      *.*) die "$REPO is a GitLab project; pr-merge.sh merges GitHub pull requests only. Read the gate with pr-status.sh -R $REPO ${PR:-<iid>} and run the cmd it prints on NEXT: merge" ;;
+      *.*) die "$(printf %q "$REPO") is a GitLab project; pr-merge.sh merges GitHub pull requests only. Read the gate with pr-status.sh -R $(printf %q "$REPO") $([[ -n "$PR" ]] && printf %q "$PR" || printf "<iid>") and run the cmd it prints on NEXT: merge" ;;
       *) ;;
     esac ;;
   *) ;;

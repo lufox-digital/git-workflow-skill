@@ -330,7 +330,7 @@ case "$PR" in
       ref_repo="${BASH_REMATCH[1]}"; PR="${BASH_REMATCH[2]}"
     elif [[ "$url" =~ ^https?://github\.com/([A-Za-z0-9][A-Za-z0-9_-]*/[A-Za-z0-9._-]+)/pull/([0-9]+)(/.*)?$ ]]; then
       ref_repo="${BASH_REMATCH[1]}"; PR="${BASH_REMATCH[2]}"
-    elif [[ "$url" =~ ^https?://([A-Za-z0-9.-]+\.[A-Za-z0-9.-]+(:[0-9]+)?/[^/?#]+(/[^/?#]+)+)/-/merge_requests/([0-9]+)(/.*)?$ ]]; then
+    elif [[ "$url" =~ ^https?://([A-Za-z0-9.-]+\.[A-Za-z0-9.-]+(:[0-9]+)?(/[A-Za-z0-9_.-]+){2,})/-/merge_requests/([0-9]+)(/.*)?$ ]]; then
       ref_repo="${BASH_REMATCH[1]}"; PR="${BASH_REMATCH[4]}"
     elif [ -n "$ref" ]; then
       die "\"$ref\" is not a pull request reference; pass $PR_FORMS"
@@ -344,6 +344,13 @@ case "$PR" in
     fi ;;
   *) ;;
 esac
+
+# The repository goes into the commands this script prints on NEXT, which are
+# there to be copied and run, so a value with any other character than GitHub
+# and GitLab allow in a repository path is refused before the first call.
+if [[ -n "$REPO" && ! "$REPO" =~ ^[A-Za-z0-9_.][A-Za-z0-9_.-]*(:[0-9]+)?(/[A-Za-z0-9_.-]+)*$ ]]; then
+  die "-R takes owner/repo or host/group/project, made of letters, digits, '.', '_' and '-' (got $(printf '%q' "$REPO"))"
+fi
 
 # A GitLab merge request is named host/group[/subgroup…]/project: three or
 # more segments, the first one a host name (#331). Everything else is GitHub.
@@ -1108,7 +1115,7 @@ local_head_sync() {
   remote_oid=$(git ls-remote "$remote" "refs/heads/$head" 2>/dev/null | cut -f1)
   if [[ -n "$remote_oid" && "$remote_oid" == "$local_oid" ]]; then
     why="the branch $head is at ${local_oid:0:8}, but the PR still shows ${head_oid:0:8}: GitHub has not processed the push, so every line above describes the old head. Wait a minute and ask again; if the PR stays on ${head_oid:0:8} and no workflow run exists for ${local_oid:0:8}, the push event was lost — re-stamp the commit and push again"
-    cmd="git commit --amend --no-edit && git push --force-with-lease $remote HEAD:refs/heads/$head"
+    cmd=$(printf 'git commit --amend --no-edit && git push --force-with-lease %q %q' "$remote" "HEAD:refs/heads/$head")
     if ! git diff --cached --quiet 2>/dev/null; then
       why="$why. The index holds staged changes an amend would fold into the commit: commit or unstage them first"
       cmd=""

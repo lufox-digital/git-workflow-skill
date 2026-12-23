@@ -16,6 +16,10 @@
     def is_errored_copilot_review:
       ((.author.login // "") | test("copilot"; "i"))
       and ((.body // "") | test("^Copilot\\b.*unable to review"; "i"));
+    # A branch name on its way into a printed command. git allows ; $ & quotes
+    # and backticks in one, and the head branch of a fork is chosen by its
+    # author, while cmd is there to be copied and run. Plain names stay bare.
+    def shq: if test("\\A[A-Za-z0-9_./:@%+=,-]+\\z") then . else @sh end;
     ($g.data.repository) as $repo
     | ($repo.pullRequest) as $p
     | ($p.commits.nodes[0].commit.oid) as $head
@@ -986,7 +990,7 @@
            {action:"resolve-conflicts", why:"merge conflict with \($s.base)"}
          elif $s.mergeState == "BEHIND" then
            {action:"rebase", why:"branch is behind \($s.base)",
-            cmd:"git fetch origin \($s.base):refs/remotes/origin/\($s.base) && git rebase origin/\($s.base) && git push --force-with-lease"}
+            cmd:"git fetch origin \("\($s.base):refs/remotes/origin/\($s.base)"|shq) && git rebase \("origin/\($s.base)"|shq) && git push --force-with-lease"}
          # Every red row is a job that never got a runner, and each of their
          # runs has concluded: nothing in the PR to fix, re-run them. While a
          # run still has a job going, this does not fire; the ladder goes on,
@@ -1176,7 +1180,7 @@
                          + " unsigned commits"
                     else "" end))}
            + (if $branch_has_merges then {}
-              else {cmd:"git rebase --exec \"git commit --amend --no-edit -S\" $(git merge-base HEAD origin/\($s.base)) ; git push --force-with-lease"} end)
+              else {cmd:"git rebase --exec \"git commit --amend --no-edit -S\" $(git merge-base HEAD \("origin/\($s.base)"|shq)) ; git push --force-with-lease"} end)
          # A required-signatures gate can live in CLASSIC branch protection,
          # which neither the rulesets endpoint nor a non-admin protection
          # query can see: mergeState sits at BLOCKED while every visible gate
@@ -1206,7 +1210,7 @@
                  + " queries — fix the signatures before chasing review state."
                  + " Note: gh pr update-branch re-writes the head UNSIGNED;"
                  + " rebase locally instead"),
-            cmd:"git rebase --exec \"git commit --amend --no-edit -S\" $(git merge-base HEAD origin/\($s.base)) ; git push --force-with-lease"}
+            cmd:"git rebase --exec \"git commit --amend --no-edit -S\" $(git merge-base HEAD \("origin/\($s.base)"|shq)) ; git push --force-with-lease"}
          # A contributor (READ or TRIAGE on the base repository) has done all
          # there is to do once the branches above are clear: a review from
          # them does not count toward the gate, requesting reviewers and
@@ -1606,7 +1610,7 @@
             why:("\($s.unsigned|length) commit(s) on this branch carry no valid signature — \($s.unsigned|join(", "))"
                  + " — and the required_signatures ruleset is active. GitHub reports this"
                  + " only as mergeStateStatus \($s.mergeState), never as a failing check"),
-            cmd:"git rebase --exec \"git commit --amend --no-edit -S\" $(git merge-base HEAD origin/\($s.base)) ; git push --force-with-lease"}
+            cmd:"git rebase --exec \"git commit --amend --no-edit -S\" $(git merge-base HEAD \("origin/\($s.base)"|shq)) ; git push --force-with-lease"}
          # Same shape as fix-signatures above: a required context that never
          # reported produces no red check and no rollup entry, so it used to
          # end here as "investigate". Two causes, both mechanical: the
@@ -1617,7 +1621,7 @@
             why:("\($s.undispatched|length) required check(s) never reported — \($s.undispatched|join(", "))"
                  + ". Nothing is red; they were never dispatched, or this is a fork PR"
                  + " whose runs need approving (once per push)"),
-            cmd:("gh run list --repo \($s.repo) --branch \($s.head) --json databaseId,status,name"
+            cmd:("gh run list --repo \($s.repo) --branch \($s.head|shq) --json databaseId,status,name"
                  + " — then for each action_required id:"
                  + " gh api -X POST repos/\($s.repo)/actions/runs/ID/approve."
                  + " If none await approval, close+reopen the PR to re-fire the events")}
