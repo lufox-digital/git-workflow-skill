@@ -22,6 +22,7 @@ export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 XDG_CACHE_HOME="$WORK/c
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.org GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.org
 export GIT_CEILING_DIRECTORIES="$WORK"
 
+MERGE_CALL="pr merge"
 fail=0
 check() {
   local label="$1" want="$2" got="$3"
@@ -78,7 +79,8 @@ chmod +x "$WORK/bin/gh" "$WORK/bin/sleep"
 # gate <file> <head oid> <CheckRun status> [unreviewed]: a clean, approved pull
 # request o/r#7, or one whose gate answers request-review
 gate() {
-  python3 - "$WORK/$1" "$2" "$3" "${4:-}" <<'PY'
+  local file="$1" oid="$2" status="$3" unreviewed="${4:-}"
+  python3 - "$WORK/$file" "$oid" "$status" "$unreviewed" <<'PY'
 import json, sys
 path, head, status, unreviewed = sys.argv[1:5]
 done = status == "COMPLETED"
@@ -133,7 +135,7 @@ holds "pr-merge: says which one it resolved" "resolves to o/r#7: Add the thing" 
 holds "pr-merge: merges it, bound to the head" "pr merge 7 --repo o/r --merge --match-head-commit $HEAD_OID" "$calls"
 lacks "pr-merge: every gh call after the resolution names the host" "host=unset" "$(grep -v '^pr view --json number,state' "$WORK/calls")"
 
-echo "case 2: each failure has its own message, with gh's error, and nothing is read or merged"
+echo "case 2: each failure has its own message and quotes gh, and nothing is read or merged"
 # refused <label> <dir> <text> <gh's error>
 refused() {
   local label="$1" dir="$2" text="$3" gherr="$4" script
@@ -143,7 +145,7 @@ refused() {
     holds "$label, $script: message" "$text" "$err"
     holds "$label, $script: gh's error" "$gherr" "$err"
     lacks "$label, $script: no gate read" "api graphql" "$calls"
-    lacks "$label, $script: no merge" "pr merge" "$calls"
+    lacks "$label, $script: no merge" "$MERGE_CALL" "$calls"
   done
 }
 reset; echo 'no pull requests found for branch "f"' > "$WORK/view.err"
@@ -196,7 +198,7 @@ for args in "" --dry-run --self-reviewed; do
   run "$CLONE" pr-merge.sh $args
   check "pr-merge $args: exit" 2 "$rc"
   holds "pr-merge $args: names both commits" "local HEAD ${HEAD_OID:0:8} at the start of this call is not its head commit 01234567" "$err"
-  lacks "pr-merge $args: no merge" "pr merge" "$calls"
+  lacks "pr-merge $args: no merge" "$MERGE_CALL" "$calls"
   lacks "pr-merge $args: no comment" "pr comment" "$calls"
 done
 run "$CLONE" pr-status.sh --json
@@ -218,7 +220,7 @@ reset; git -C "$CLONE" checkout -q -b task
 run "$CLONE" pr-merge.sh
 check "exit" 2 "$rc"
 holds "names both branches" "its branch f is not the local branch task" "$err"
-lacks "no merge" "pr merge" "$calls"
+lacks "no merge" "$MERGE_CALL" "$calls"
 git -C "$CLONE" checkout -q f
 
 echo "case 5b: a merged or closed pull request is reported as such, not as a head mismatch"
@@ -232,7 +234,7 @@ for state in MERGED CLOSED; do
   check "$state, pr-merge.sh: exit" 1 "$rc"
   holds "$state, pr-merge.sh: says so" "none: PR is $state" "$err"
   lacks "$state, pr-merge.sh: no advice to push" "Push or pull" "$err"
-  lacks "$state, pr-merge.sh: no merge" "pr merge" "$calls"
+  lacks "$state, pr-merge.sh: no merge" "$MERGE_CALL" "$calls"
 done
 
 echo "case 6: a head that moves while --wait waits is not merged"
@@ -242,7 +244,7 @@ run "$CLONE" pr-merge.sh --wait --interval 1 --max-wait 5
 check "exit" 2 "$rc"
 holds "waited first" "waiting on o/r#7" "$err"
 holds "names the new head" "is not its head commit 01234567" "$err"
-lacks "no merge" "pr merge" "$calls"
+lacks "no merge" "$MERGE_CALL" "$calls"
 
 echo "case 7: merged by someone else while --wait waits, after a push"
 reset; gate graphql.json "$HEAD_OID" IN_PROGRESS; sed -i 's/"CLEAN"/"UNSTABLE"/' "$WORK/graphql.json"
@@ -282,7 +284,7 @@ run "$CLONE" pr-merge.sh
 check "without --wait: exit" 1 "$rc"
 holds "without --wait: the reason is the lagging push" "GitHub has not processed the push" "$err"
 lacks "without --wait: no advice to push" "Push or pull" "$err"
-lacks "without --wait: no merge" "pr merge" "$calls"
+lacks "without --wait: no merge" "$MERGE_CALL" "$calls"
 reset; gate graphql.next "$PUSHED" COMPLETED
 run "$CLONE" pr-merge.sh --wait --interval 1 --max-wait 5
 holds "--wait: merges once GitHub shows the pushed head" "pr merge 7 --repo o/r --merge --match-head-commit $PUSHED" "$calls"

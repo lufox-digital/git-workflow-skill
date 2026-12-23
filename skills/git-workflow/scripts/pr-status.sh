@@ -449,11 +449,11 @@ current_branch_pr() {
     || die "more than one open pull request for the branch $branch: $others (gh pr view picked #$PR); pass the number"
 }
 
-if [ -z "$PR" ]; then
-  [ -z "$REPO" ] || die "-R $REPO needs a pull request number; only without -R is the pull request of the current branch read"
+if [[ -z "$PR" ]]; then
+  [[ -z "$REPO" ]] || die "-R $REPO needs a pull request number; only without -R is the pull request of the current branch read"
   current_branch_pr
 fi
-if [ -z "$REPO" ]; then
+if [[ -z "$REPO" ]]; then
   gh_read repo view --json nameWithOwner --jq .nameWithOwner \
     || die "gh could not name the repository of this directory; pass -R owner/repo (gh: $GH_ERR)"
   REPO="$GH_OUT"
