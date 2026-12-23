@@ -1364,7 +1364,7 @@ Every later commit resets the count, a text fix included; a round on a small
 delta is short. A rebase keeps the count when `range-diff` shows every commit as
 `=` (see [After a rebase](#after-a-rebase-range-diff-is-what-says-the-review-still-holds))
 and the commits that came in from the base touch nothing this change calls or
-describes.
+describes and add no new user of what it alters.
 
 ### A PR body describes the branch it had, not the branch it has
 

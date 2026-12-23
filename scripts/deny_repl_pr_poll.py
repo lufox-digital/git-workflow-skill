@@ -20,7 +20,9 @@ Refused: a for, while, do or setInterval body that holds both a wait of at
 least MIN_WAIT_SECONDS and a read of a pull request's state. These pass: a
 shorter wait, the usual spacing of retries after an error; a `for (… of …)` loop,
 which pauses between several pull requests; every loop that uses --watch; and
-text in ordinary strings, for example a file the script writes. Measured on
+text in ordinary strings, for example a file the script writes. A quote or
+bracket in a regular expression literal can hide a loop from this hook: it reads
+no such literals. Measured on
 177,315 stored REPL scripts, the first two are the shapes that are no wait for
 one pull request.
 
@@ -48,8 +50,9 @@ SHELL_WAITS = (
     re.compile(r"(?:^|[;&|\n]\s*)sleep\s+(\d+)"),
 )
 # The milliseconds, when they are a plain number; any other value counts as long.
-JS_WAIT = re.compile(r"\bsleep\s*\(\s*(?:(\d+)\s*\))?")
-FOR_OF = re.compile(r"for\s*(?:await\s*)?\(\s*(?:const|let|var)\b[^;]*?\sof\s")
+JS_WAIT = re.compile(r"\bsleep\s*\((?:\s*([\d_.eE]+)\s*\))?")
+TIMER_PERIOD = re.compile(r"^setInterval\b.*,\s*([^,()]*?)\s*,?\s*\)$", re.DOTALL)
+FOR_OF = re.compile(r"for\s*(?:await\s*)?\(\s*[^;]*?\sof\s")
 LOOP = re.compile(r"\b(?:for\s*(?:await\s*)?\(|while\s*\(|do\s*\{|setInterval\s*\()")
 SCRIPT_CONST = re.compile(r"\b([A-Za-z_$][\w$]*)\s*=\s*\0(\d+)\0")
 CLOSING = {"(": ")", "{": "}", "[": "]"}
@@ -75,7 +78,10 @@ def split_strings(code: str) -> tuple[str, list[tuple[bool, str]]]:
         elif ch in "'\"`":
             start = i + 1
             i = _string_end(code, i)
-            before = "".join(out[-3:]).rstrip()
+            end = len(out)
+            while end and out[end - 1].isspace():
+                end -= 1
+            before = "".join(out[max(0, end - 2) : end])
             strings.append((before.endswith(("$", "$(")), code[start : i - 1]))
             out.append(f"\0{len(strings) - 1}\0")
         else:
@@ -133,9 +139,17 @@ def loop_spans(code: str) -> list[str]:
     return spans
 
 
+def _js_seconds(milliseconds: str) -> float:
+    """The seconds of a number such as 5000, 5_000 or 9e4; anything else counts as long."""
+    try:
+        return float(milliseconds) / 1000
+    except ValueError:
+        return MIN_WAIT_SECONDS
+
+
 def long_wait(span: str, shell: list[str]) -> bool:
     """True when the loop pauses for MIN_WAIT_SECONDS or longer."""
-    js = (int(ms or MIN_WAIT_SECONDS * 1000) / 1000 for ms in JS_WAIT.findall(span))
+    js = [_js_seconds(ms) for ms in JS_WAIT.findall(span) + TIMER_PERIOD.findall(span)]
     sh = (int(s) for text in shell for wait in SHELL_WAITS for s in wait.findall(text))
     return any(seconds >= MIN_WAIT_SECONDS for seconds in (*js, *sh))
 

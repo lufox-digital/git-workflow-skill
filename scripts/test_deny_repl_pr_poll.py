@@ -96,6 +96,23 @@ class ReplPrPoll(unittest.TestCase):
         self.assertEqual("deny", verdict(loop % 25000))
         self.assertEqual("pass", verdict(loop % 24000))
 
+    def test_a_short_wait_passes_in_every_number_form(self):
+        for ms in ("5_000", "5e3", "5000.0"):
+            code = f"for (;;) {{ await $`gh pr view 1`; await sleep({ms}); }}"
+            self.assertEqual("pass", verdict(code), ms)
+
+    def test_the_period_of_a_timer_is_a_wait(self):
+        timer = "setInterval(async () => { log(await $`gh pr view 1`); }, %s)"
+        self.assertEqual("deny", verdict(timer % "60000"))
+        self.assertEqual("deny", verdict(timer % "PERIOD"))
+        self.assertEqual("pass", verdict(timer % "5000"))
+
+    def test_a_template_far_from_its_dollar_sign_is_a_command(self):
+        self.assertEqual(
+            "deny",
+            verdict("for (;;) { await $\n      `gh pr view 1`; await sleep(30000); }"),
+        )
+
     def test_a_loop_body_without_braces_is_denied(self):
         self.assertEqual(
             "deny",
@@ -120,6 +137,14 @@ class ReplPrPoll(unittest.TestCase):
             "pass",
             verdict(
                 "for (const [r, n] of olds) { log(await $`gh pr view ${n} -R ${r}`.text()); await sleep(30000); }"
+            ),
+        )
+
+    def test_a_loop_over_pull_requests_with_an_existing_variable_passes(self):
+        self.assertEqual(
+            "pass",
+            verdict(
+                "let n; for (n of [1, 2]) { log(await $`gh pr view ${n}`.text()); await sleep(30000); }"
             ),
         )
 
