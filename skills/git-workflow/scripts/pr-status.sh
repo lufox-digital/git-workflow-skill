@@ -332,15 +332,15 @@ case "$PR" in
       ref_repo="${BASH_REMATCH[1]}"; PR="${BASH_REMATCH[2]}"
     elif [[ "$url" =~ ^https?://([A-Za-z0-9.-]+\.[A-Za-z0-9.-]+(:[0-9]+)?(/[A-Za-z0-9_.-]+){2,})/-/merge_requests/([0-9]+)(/.*)?$ ]]; then
       ref_repo="${BASH_REMATCH[1]}"; PR="${BASH_REMATCH[4]}"
-    elif [ -n "$ref" ]; then
+    elif [[ -n "$ref" ]]; then
       die "\"$ref\" is not a pull request reference; pass $PR_FORMS"
     fi
-    if [ -n "$ref_repo" ]; then
-      lower() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
-      if [ -n "$REPO" ] && [ "$(lower "$REPO")" != "$(lower "$ref_repo")" ]; then
+    if [[ -n "$ref_repo" ]]; then
+      lower() { local text="$1"; printf '%s' "$text" | tr '[:upper:]' '[:lower:]'; }
+      if [[ -n "$REPO" && "$(lower "$REPO")" != "$(lower "$ref_repo")" ]]; then
         die "-R names $REPO, but $ref names $ref_repo; pass one of them"
       fi
-      [ -n "$REPO" ] || REPO="$ref_repo"
+      [[ -n "$REPO" ]] || REPO="$ref_repo"
     fi ;;
   *) ;;
 esac

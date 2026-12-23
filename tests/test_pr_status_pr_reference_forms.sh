@@ -29,9 +29,21 @@ STUB="$WORK/bin"
 mkdir -p "$STUB"
 
 fail=0
-check() { if [ "$2" = "$3" ]; then echo "  ok   $1"; else echo "  FAIL $1: expected '$2', got '$3'"; fail=1; fi; }
-says() { case "$3" in *"$2"*) echo "  ok   $1" ;; *) echo "  FAIL $1: output does not contain '$2'"; fail=1 ;; esac; }
-lacks() { case "$3" in *"$2"*) echo "  FAIL $1: output contains '$2'"; fail=1 ;; *) echo "  ok   $1" ;; esac; }
+check() {
+  local label="$1" want="$2" got="$3"
+  if [[ "$want" == "$got" ]]; then echo "  ok   $label"
+  else echo "  FAIL $label: expected '$want', got '$got'"; fail=1; fi
+}
+says() {
+  local label="$1" needle="$2" text="$3"
+  if [[ "$text" == *"$needle"* ]]; then echo "  ok   $label"
+  else echo "  FAIL $label: output does not contain '$needle'"; fail=1; fi
+}
+lacks() {
+  local label="$1" needle="$2" text="$3"
+  if [[ "$text" != *"$needle"* ]]; then echo "  ok   $label"
+  else echo "  FAIL $label: output contains '$needle'"; fail=1; fi
+}
 
 # Both stubs log every call and fail; glab answers "config get host" empty,
 # as an unconfigured glab does.
@@ -58,11 +70,12 @@ run() {
 }
 
 github_read() { # <label> <owner> <name> <number>
-  says  "$1: GraphQL asks for owner $2" "owner=$2" "$ghlog"
-  says  "$1: GraphQL asks for repository $3" "name=$3" "$ghlog"
-  says  "$1: GraphQL asks for number $4" "pr=$4 " "$ghlog"
-  lacks "$1: the repository is not looked up from the checkout" "repo view" "$ghlog"
-  says  "$1: the failed read names $2/$3#$4" "for $2/$3#$4;" "$err"
+  local label="$1" owner="$2" name="$3" number="$4"
+  says  "$label: GraphQL asks for owner $owner" "owner=$owner" "$ghlog"
+  says  "$label: GraphQL asks for repository $name" "name=$name" "$ghlog"
+  says  "$label: GraphQL asks for number $number" "pr=$number " "$ghlog"
+  lacks "$label: the repository is not looked up from the checkout" "repo view" "$ghlog"
+  says  "$label: the failed read names $owner/$name#$number" "for $owner/$name#$number;" "$err"
 }
 
 echo "case 1: owner/repo#N (the observed failure)"
@@ -184,5 +197,5 @@ says  "the merge command names the repository" "lufox-digital/jira-skill" "$out"
 lacks "the merge command does not carry the reference" "#358" "$out"
 lacks "dry-run merges nothing" "pr merge" "$(cat "$WORK/gh.log")"
 
-if [ "$fail" -ne 0 ]; then echo "FAILED"; exit 1; fi
+if [[ "$fail" -ne 0 ]]; then echo "FAILED"; exit 1; fi
 echo "all passed"
