@@ -3513,13 +3513,46 @@ threads, bot reviews in flight, or Sonar-style informational checks. Arming at
 PR creation therefore merges over unaddressed review feedback the moment CI is
 green.
 
-Arm auto-merge / enqueue **only when all four hold**:
+Arm auto-merge / enqueue **only when all five hold**:
 
 1. **Zero unresolved review threads** (GraphQL `reviewThreads`, not the UI).
 2. **All checks green** — including non-required ones you intend to honor.
 3. **No pending review request** (`gh pr view --json reviewRequests` is `[]`)
    — a re-requested bot review that has not landed yet counts as pending.
 4. **A quiet runner pool** — see below.
+5. **A checked combined tree**, when another open or just merged PR touches the
+   same files — see the next paragraph.
+
+**PRs that touch the same files: check their combined tree before queueing.**
+Each PR's CI ran against its own base, without the others. Merge every such PR
+into a throwaway worktree on top of a freshly fetched `origin/main`; a sibling
+that merged after a PR's last CI run is already in `origin/main` and counts too:
+
+```bash
+git -C .bare fetch origin main:refs/remotes/origin/main
+git -C .bare worktree add --detach "$PWD/combined" origin/main
+for pr in 648 653; do   # every open PR that touches the same files
+  git -C combined fetch origin "pull/$pr/head" \
+    && git -C combined merge --no-edit FETCH_HEAD || break
+done
+```
+
+A conflict ends the loop: those PRs cannot be queued together as they stand, so
+queue one and rebase the other after it has merged. When every merge succeeded,
+run the repository's linters, static analysis and test collection on that tree,
+then remove the worktree. Merge one head at a time: an octopus merge
+(`git merge A B C`) refuses heads that conflict, and depending on their order it
+either aborts or leaves the other heads' changes staged in a conflicted index.
+
+A clean merge proves nothing here: two PRs that add a method of the same name
+to one class can merge without a conflict, as these two did. On 2026-12-12,
+<https://github.com/lufox-digital/timetracker/pull/1148> and another PR each
+added `createOfAnotherRequestProvider()` to the same test class, and each
+passed its own CI. The other PR had already merged when
+[#1148](https://github.com/lufox-digital/timetracker/pull/1148) was queued.
+Both of its queue runs then failed on the combined tree with
+`Fatal error: Cannot redeclare …`, in the integration tests and in a PHPStan
+worker, and the queue removed the entry after 32 minutes.
 
 **Do not enqueue into a busy runner pool.** A merge queue drops an entry whose
 required checks do not report within `check_response_timeout_minutes`. The REST
