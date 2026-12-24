@@ -447,6 +447,10 @@ current_branch_pr() {
     || die "gh pr list gave no readable list for the branch $branch"
   [[ -z "$others" ]] \
     || die "more than one open pull request for the branch $branch: $others (gh pr view picked #$PR); pass the number"
+  # The limit counts the pull requests of every fork with this branch name, so a
+  # full answer may leave out a second one of the same owner.
+  [[ "$(jq 'length' <<<"$GH_OUT")" -lt 100 ]] \
+    || die "100 or more open pull requests have a head branch named $branch, so whether #$PR is the only one of its owner is unknown; pass the number"
 }
 
 if [[ -z "$PR" ]]; then

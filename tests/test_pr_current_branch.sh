@@ -160,6 +160,18 @@ reset; echo 'failed to run git: fatal: not a git repository' > "$WORK/view.err"
 refused "no checkout" "$WORK/none" "not in a git checkout; pass -R owner/repo" "not a git repository"
 reset; echo '[{"number": 7, "baseRefName": "main", '"$OWNER"'}, {"number": 9, "baseRefName": "dev", '"$OWNER"'}]' > "$WORK/list.json"
 refused "two open pull requests" "$CLONE" "more than one open pull request for the branch f: #7 into main, #9 into dev" "gh pr view picked #7"
+# forks <n>: list.json with o/r#7 and n pull requests of other owners
+forks() {
+  local count="$1"
+  jq -cn --argjson n "$count" '[{number: 7, baseRefName: "main", headRepositoryOwner: {login: "o"}}]
+    + [range($n) | {number: (1000 + .), baseRefName: "main", headRepositoryOwner: {login: "fork\(.)"}}]' > "$WORK/list.json"
+}
+reset; forks 99
+refused "full list" "$CLONE" "100 or more open pull requests have a head branch named f" "pass the number"
+reset; forks 98
+run "$CLONE" pr-status.sh --json
+check "99 rows are the whole list: exit" 0 "$rc"
+check "99 rows are the whole list: reads o/r#7" 7 "$(jq -r .number <<<"$out")"
 reset; echo 'HTTP 403: rate limit' > "$WORK/list.err"
 refused "failed list" "$CLONE" "could not list the open pull requests of the branch f" "HTTP 403: rate limit"
 reset; sed -i 's/github.com/ghe.example.com/' "$WORK/view.json"
