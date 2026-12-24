@@ -52,11 +52,12 @@ host both scripts exit 2 before a call. A number and `owner/repo#123` are read o
 `GH_HOST`, or without it on the default host of `gh` (the only host it is logged
 in to, else github.com), not on the host of the checkout's remote.
 
-Two API calls (a third, admin-only, when the PR is review-blocked — it reads
+On GitHub, with repository and number given, usually two API calls (a third,
+admin-only, when the PR is `BLOCKED` or a review is demanded — it reads
 classic branch protection, whose review gates like `require_last_push_approval`
 are invisible to the rules endpoint; the same gate set in a *ruleset* is a
 parameter of the `pull_request` rule and needs no admin token), and the output
-ends in a computed `NEXT:` — rebase, fix-ci,
+ends in a computed `NEXT:`, for example rebase, fix-ci,
 triage-ci, rerun-ci (every red job never got a runner, or the PR is `UNSTABLE` with no red check because GitHub holds a run as `action_required`), resolve-threads, address-comments, request-review, wait, await-capacity (a required check, or every unfinished merge-queue run, queued with no runner), stuck-queue-entry (a merge-queue entry that hangs in `AWAITING_CHECKS` after its queue runs finished green), or merge (with the method
 this repo actually allows and a warning when a merge queue is active). The
 JSON form carries each unresolved thread's `threadId` *and* `commentId`, which
