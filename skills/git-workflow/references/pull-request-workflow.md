@@ -52,15 +52,38 @@ host both scripts exit 2 before a call. A number and `owner/repo#123` are read o
 `GH_HOST`, or without it on the default host of `gh` (the only host it is logged
 in to, else github.com), not on the host of the checkout's remote.
 
-Two API calls (a third, admin-only, when the PR is review-blocked — it reads
+On GitHub, with repository and number given, usually two API calls (a third,
+admin-only, when the PR is `BLOCKED` or a review is demanded — it reads
 classic branch protection, whose review gates like `require_last_push_approval`
 are invisible to the rules endpoint; the same gate set in a *ruleset* is a
 parameter of the `pull_request` rule and needs no admin token), and the output
-ends in a computed `NEXT:` — rebase, fix-ci,
+ends in a computed `NEXT:`, for example rebase, fix-ci,
 triage-ci, rerun-ci (every red job never got a runner, or the PR is `UNSTABLE` with no red check because GitHub holds a run as `action_required`), resolve-threads, address-comments, request-review, wait, await-capacity (a required check, or every unfinished merge-queue run, queued with no runner), stuck-queue-entry (a merge-queue entry that hangs in `AWAITING_CHECKS` after its queue runs finished green), or merge (with the method
 this repo actually allows and a warning when a merge queue is active). The
 JSON form carries each unresolved thread's `threadId` *and* `commentId`, which
 is everything needed to reply and resolve without another query.
+
+Without `-R` and without a number, `pr-status.sh` and `pr-merge.sh` take the
+GitHub pull request of the current branch, the one `gh pr view` names. They exit
+2 with the reason, and with gh's error if there is one: outside a checkout, on a
+detached HEAD, when the branch has no pull request or several open ones, when
+the pull request is on another host than `GH_HOST` (github.com if unset), and
+when `gh` fails. When the only pull request of the branch is merged or closed,
+they report that one (`NEXT: none`).
+
+`pr-merge.sh` prints the pull request it resolved and refuses (exit 2) an open one
+that is not what you have checked out. If its head commit differs from the local
+HEAD, push or pull first. Right after a push to a branch of the same repository,
+while GitHub still shows the old head, it answers `wait` instead (exit 1, or it
+keeps waiting with `--wait`); for a pull request from a fork, or one already in
+the merge queue, it still refuses, so run it again later. If its head branch differs from the local branch, do not push: pass the number if
+you mean that pull request.
+
+Pass the number in scripts and whenever you mean a particular pull request. An
+empty `"$N"` is refused, but an unquoted empty `$N` and an unquoted `#123` are no
+argument for the shell and mean the current branch. After `#` the shell drops the
+flags as well, so `pr-merge.sh #123 --dry-run` merges the pull request of the
+current branch when its gate is open.
 
 To read what those threads say, use `--threads`. On a GitLab merge request
 (`-R host/group/project <iid>`) the id is the discussion id. It prints one
