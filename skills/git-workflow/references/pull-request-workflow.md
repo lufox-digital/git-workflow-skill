@@ -3474,6 +3474,8 @@ Observed 2026-08-09 (netresearch/t3x-nr-llm): merging only #665 landed #663, #66
 `MERGED`; PRs whose commits reach `main` through a *different* PR (see batching,
 below) close as `CLOSED` and need their issues closed by hand.
 
+**Answer the open review threads of a pull request before you close it as contained in another one.** The merge gate reads the threads of the pull request that merges, so nothing asks for the threads of the closed one again, while its code lands. `pr-status.sh -R owner/repo <LOWER> --threads` lists them, also after the close. Answer each thread with the commit that settles it, or fix the finding in the pull request that lands, then resolve the thread. Do not rely on the reviewer to report the finding again. Observed 2026-12-24: lufox-digital/simple-ldap-go#328 was closed as contained in #329 with seven unanswered CodeRabbit threads. The review of #329 raised five of them again; the other two defects shipped in v1.23.0 (fixes: lufox-digital/simple-ldap-go#332 and lufox-digital/simple-ldap-go#334).
+
 One preview-era caveat worth knowing before relying on it: deleting a lower
 branch can **close** the PR above it rather than retarget it, and reopening it
 was refused. The base branch was not restored in that case, so whether the
