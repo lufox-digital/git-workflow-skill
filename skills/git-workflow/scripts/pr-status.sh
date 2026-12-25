@@ -196,7 +196,7 @@
 #
 # `review_body_findings` lists each CodeRabbit review whose body carries
 # findings outside any thread ("Additional comments: N", "Outside diff range
-# comments (N)", "### Outside the diff (N)"): {author, review_id, commit, url, submitted_at, count,
+# comments (N)", "### Outside the diff (N)", "#### Architecture Findings"): {author, review_id, commit, url, submitted_at, count,
 # sections, answered}. An unanswered entry (no comment by the author or the
 # viewer after the review) makes NEXT address-comments.
 #

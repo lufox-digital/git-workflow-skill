@@ -252,5 +252,28 @@ for mode in missing short; do
   fi
 done
 
-[[ "$ran" == 18 ]] || { echo "  FAIL ran $ran of 18 cases"; fail=1; }
+# The v1 layout names two more kinds. Architecture findings carry a marker per
+# finding and no number; "Additional comments" is an image there, so only its
+# alt text names the section, as for "Outside diff". t3x-nr-passkeys-be#243 merged with 0 unresolved
+# threads while this review held two architecture findings, one of them Major.
+HEAD_243=6d208028751ef609fec462f1255069b8ef182a23
+LINE_243='  review body : coderabbitai 1 additional, 2 architecture comment(s) outside threads (review 6428764693, commit 6d20802)'
+stub t3x-nr-passkeys-be-243.json "$HEAD_243" '[]'
+case_ "t3x-nr-passkeys-be#243 verbatim: two architecture findings, one additional" \
+      address-comments '[{"review_id":6428764693,"commit7":"6d20802","count":3,"answered":false}]' "$LINE_243"
+stub t3x-nr-passkeys-be-243.json "$HEAD_243" \
+     '[["someone", "2026-12-20T08:00:00Z", "Recovery procedure fixed; the removal rule moves to a follow-up."]]'
+case_ "an answer after the review clears architecture findings" merge \
+      '[{"review_id":6428764693,"commit7":"6d20802","count":3,"answered":true}]' "$LINE_243 — answered after the review"
+stub t3x-nr-passkeys-be-243-additional.json 0759e822bffbe041304b3fbc3ac4fce3b27e819d '[]'
+case_ "t3x-nr-passkeys-be#243 verbatim: additional comments named by an image" \
+      address-comments '[{"review_id":6429122013,"commit7":"0759e82","count":3,"answered":false}]' \
+      '  review body : coderabbitai 3 additional comment(s) outside threads (review 6429122013, commit 0759e82)'
+
+stub t3x-nr-passkeys-fe-149.json 641f08d13da4af296b021d7f746a90eda9c0b5f0 '[]'
+case_ "t3x-nr-passkeys-fe#149 verbatim: outside diff comments named by an image" \
+      address-comments '[{"review_id":6243435620,"commit7":"641f08d","count":2,"answered":false}]' \
+      '  review body : coderabbitai 2 outside diff range comment(s) outside threads (review 6243435620, commit 641f08d)'
+
+[[ "$ran" == 22 ]] || { echo "  FAIL ran $ran of 22 cases"; fail=1; }
 exit "$fail"
