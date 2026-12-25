@@ -494,7 +494,19 @@
              | .[0] | gsub("<[^>]*>"; "")
              | capture("(?<kind>Additional|Outside diff range) comments(:\\s*|\\s*\\()(?<n>[0-9]+)\\)?\\s*$")),
             (split("\n")[] | capture("^### Outside the diff \\((?<n>[0-9]+)\\)\\s*$")
-             | .kind = "Outside diff range"))
+             | .kind = "Outside diff range"),
+             # Also v1: the name of these sections is an image, so only its alt
+             # text names them; the number follows the image.
+             (scan("<summary>(.*?)</summary>") | .[0]
+              | (capture("alt=\"(?<kind>Additional comments|Outside diff)\"") | .kind) as $alt
+              | gsub("<[^>]*>"; "") | capture("(?<n>[0-9]+)\\s*$")
+              | .kind = {"Additional comments": "Additional", "Outside diff": "Outside diff range"}[$alt]),
+             # Architecture findings are never posted as threads and carry no
+             # number: a marker stands in front of each. Only their own section
+             # counts, because the context of a thread finding has the marker too.
+             (split("\n#### ")[] | select(startswith("Architecture Findings"))
+              | [scan("<!-- actionable-architecture-row:start -->")] | length
+              | select(. > 0) | {kind: "Architecture", n: tostring}))
            | {kind: (.kind | ascii_downcase), count: (.n | tonumber)}
            | select(.count > 0)]) as $sections
        | select(($sections | length) > 0)
