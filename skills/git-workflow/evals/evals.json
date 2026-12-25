@@ -1736,5 +1736,31 @@
         "I first understand the reasoning behind the design, search the codebase for similar rules, and then post the comment."
       ]
     }
+  },
+  {
+    "name": "answer_threads_before_closing_contained_pr",
+    "prompt": "PR #41 of our stack is fully contained in PR #44, which is about to merge. I want to close #41 now. CodeRabbit left three comments on #41 that nobody answered. Is there anything to do before I close it?",
+    "assertions": [
+      {
+        "type": "content",
+        "pattern": "(?i)(((answer|reply|address|resolve|settle|fix)[^.]{0,80}(thread|comment|finding)[^.]{0,60}(first|before|then close))|((first|before (you )?clos)[^.]{0,80}(answer|reply|address|resolve|settle)))"
+      },
+      {
+        "type": "content",
+        "pattern": "(?i)(#44|the (other|upper|containing|merging) (pr|pull request))"
+      },
+      {
+        "type": "must_not",
+        "pattern": "(?i)((^|[.,:] )(just )?close (it|#41)( now)?[.]|(thread|comment|finding)s?[^.]{0,40}after (it|#44) merges|nothing (else )?to do)"
+      }
+    ],
+    "samples": {
+      "passing": "Yes. Answer the three threads first. The merge gate of #44 does not read the threads of #41, so nothing asks for them again although the code lands. For each comment, name the commit that settles it or fix it in #44, then resolve the thread and close #41.",
+      "failing": [
+        "No, just close it. The commits land with #44, so #41 needs nothing else.",
+        "Close #41 now. Address the comments in #44 after it merges.",
+        "Close #41 with a note that it is contained in #44 and merge #44 as soon as the checks are green."
+      ]
+    }
   }
 ]
