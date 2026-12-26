@@ -1074,6 +1074,16 @@
        # @sh: git allows shell characters in a branch name.
        then {cmd:"git fetch origin \("\($s.base):refs/remotes/origin/\($s.base)"|@sh) && git rebase \("origin/\($s.base)"|@sh) && git push --force-with-lease"}
        else {} end) as $base_moved_cmd
+    # GitHub dismissed an approval of this head because the merge base moved.
+    # Until the branch has a new head on the current base, a renewed approval
+    # does not open the gate (t3x-nr-vault#692: dismissed 14:25:06Z, approved
+    # again on the same commit 14:26:54Z, still REVIEW_REQUIRED; the first
+    # approval after the rebase held). The LAST dismissal on this head decides:
+    # one with another message has another remedy, and one of an older head is
+    # settled by the push that replaced it.
+    | ([$p.timelineItems.nodes[]? | select(.review.commit.oid == $head)] | sort_by(.createdAt) | last) as $last_dismissal
+    | ($s.reviewDecision == "REVIEW_REQUIRED"
+       and (($last_dismissal.dismissalMessage // "") | test("merge-base changed after approval"; "i"))) as $merge_base_dismissed
     | .next =
         (if $s.state != "OPEN" then
            {action:"none", why:"PR is \($s.state)"}
@@ -1270,6 +1280,22 @@
                     else "" end)
                  + " — the queue merges it once its own checks pass; enqueueing"
                  + " again only restarts them")}
+         # Below the rungs with work of its own (red checks, threads, a draft,
+         # a queue entry), above every review rung and every wait for a check:
+         # neither a new approval nor a green check on this head helps.
+         elif $merge_base_dismissed then
+           {action:"rebase",
+            why:("GitHub dismissed the approval of \($s.headOid[0:8]) at \($last_dismissal.createdAt) with \"The merge-base changed after approval.\""
+                 + " A new approval on this head does not count: "
+                 + (if $s.cross_repository or $branch_has_merges
+                    then "update the branch with \($s.base) of \($s.repo)"
+                    else "rebase onto \($s.base) and push" end)
+                 + ", then get the new head approved"),
+            # Same reasons as for $base_moved_cmd: origin of a fork checkout may
+            # lag, and a linear rebase drops merge commits.
+            cmd:(if $s.cross_repository or $branch_has_merges
+                 then "gh pr update-branch \($s.number) --repo \($s.repo)"
+                 else "git fetch origin \("\($s.base):refs/remotes/origin/\($s.base)"|shq) && git rebase \("origin/\($s.base)"|shq) && git push --force-with-lease" end)}
          # Runs awaiting maintainer approval outrank every review and
          # signature branch below, because none of those can unblock the PR:
          # the required contexts have not started and will not start until
