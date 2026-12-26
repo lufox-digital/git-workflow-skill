@@ -771,6 +771,13 @@
         coderabbit_on_head: $cr_verdict,
         # When a rate-limited head may be requested again (ISO 8601 UTC), or null.
         coderabbit_retry_at: $cr_retry_at,
+        # When the draft state ended, while CodeRabbit owes this head a result:
+        # it skips drafts and starts only then. null for a draft, a PR that
+        # never was one, a PR without a CodeRabbit comment, and a head it has
+        # answered or refused. Never read by NEXT; pr-merge.sh compares its age.
+        coderabbit_due_since: (if ($p.isDraft | not) and ($cr_bot | length) > 0
+                                  and ($cr_verdict | IN("none", "unknown", "in-progress"))
+                               then ($p.readyEvents.nodes[0].createdAt // null) else null end),
         # New issues in the newest SonarCloud Quality Gate comment, or null.
         # Display only — see $sonar_new_issues above.
         sonar_new_issues: $sonar_new_issues,
