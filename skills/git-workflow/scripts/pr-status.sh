@@ -1287,27 +1287,44 @@ gl() {
 gl_list() {
   local out
   out=$(gl --paginate "$1") || return 1
-  jq -cs 'add // []' <<<"$out"
+  jq -ces 'if all(.[]; type == "array") then add // [] else empty end' <<<"$out"
+}
+
+# One JSON object, else a failed read. jq takes several documents in one answer
+# one after another, so a check on them would see only the last one.
+gl_object() {
+  local out
+  out=$(gl "$1") || return 1
+  jq -ces 'if length == 1 and (.[0] | type) == "object" then .[0] else empty end' <<<"$out"
 }
 
 snapshot_gitlab() {
   local enc mrp mr ap disc ps jobs pid viewer
   enc=$(printf '%s' "$FORGE_PROJECT" | jq -sRr @uri)
   mrp="projects/$enc/merge_requests/$PR"
-  mr=$(gl "$mrp") || die "could not read merge request $FORGE_PROJECT!$PR on $FORGE_HOST"
+  mr=$(gl_object "$mrp") || die "could not read merge request $FORGE_PROJECT!$PR on $FORGE_HOST"
   # GitLab recomputes mergeability lazily, like GitHub: a first read can
   # answer unchecked or checking. Ask once more before building a verdict on it.
   case "$(jq -r '.detailed_merge_status // ""' <<<"$mr")" in
     unchecked|checking|preparing)
       if [ "$(jq -r '.state' <<<"$mr")" = "opened" ]; then
         sleep 2
-        mr=$(gl "$mrp") || die "could not read merge request $FORGE_PROJECT!$PR on $FORGE_HOST"
+        mr=$(gl_object "$mrp") || die "could not read merge request $FORGE_PROJECT!$PR on $FORGE_HOST"
       fi ;;
     *) ;;
   esac
-  ap=$(gl "$mrp/approvals") || die "could not read the approvals of $FORGE_PROJECT!$PR"
+  # Number and head go unquoted into the commands printed on NEXT, the pipeline
+  # into messages, and a pasted link chooses the server that sends them. The
+  # head is null while a merge request has no commits.
+  jq -e --argjson pr "$((10#$PR))" '
+      def commit: . == null or (type == "string" and test("\\A[0-9a-f]{40}([0-9a-f]{24})?\\z"));
+      def number: . == null or type == "number";
+      .iid == $pr and (.sha | commit) and (.head_pipeline | (.id | number) and (.sha | commit))' \
+    <<<"$mr" >/dev/null 2>&1 \
+    || die "merge request $FORGE_PROJECT!$PR: $FORGE_HOST answered with another number, or with a head or pipeline that is no commit id or number; nothing printed from it"
+  ap=$(gl_object "$mrp/approvals") || die "could not read the approvals of $FORGE_PROJECT!$PR"
   disc=$(gl_list "$mrp/discussions?per_page=100") || die "could not read the discussions of $FORGE_PROJECT!$PR"
-  ps=$(gl "projects/$enc") || die "could not read the project settings of $FORGE_PROJECT"
+  ps=$(gl_object "projects/$enc") || die "could not read the project settings of $FORGE_PROJECT"
   # A project that merges semi-linear (rebase_merge) or fast-forward (ff) takes
   # a branch only when it contains the target's head. GitLab reports
   # need_rebase only once the merge request is ready, so a draft read showed
@@ -1317,7 +1334,7 @@ snapshot_gitlab() {
   local behind='null' method
   method=$(jq -r '.merge_method // "merge"' <<<"$ps")
   if [[ "$(jq -r '.state' <<<"$mr")" == "opened" && ( "$method" == "rebase_merge" || "$method" == "ff" ) ]]; then
-    behind=$(gl "projects/$enc/repository/compare?from=$(jq -r '.sha' <<<"$mr")&to=$(jq -r '.target_branch | @uri' <<<"$mr")&straight=false" 2>/dev/null \
+    behind=$(gl_object "projects/$enc/repository/compare?from=$(jq -r '.sha' <<<"$mr")&to=$(jq -r '.target_branch | @uri' <<<"$mr")&straight=false" 2>/dev/null \
       | jq -c 'if (.commits | type) == "array" then .commits | length else null end' 2>/dev/null) || behind='null'
     [[ -n "$behind" ]] || behind='null'
   fi
@@ -1340,7 +1357,7 @@ snapshot_gitlab() {
   plref=$(jq -r '.head_pipeline.ref // ""' <<<"$mr")
   if [ -n "$plsha" ] && [ "$plsha" != "$(jq -r '.sha' <<<"$mr")" ] \
      && { [ "$plref" = "refs/merge-requests/$PR/merge" ] || [ "$plref" = "refs/merge-requests/$PR/train" ]; }; then
-    parents=$(gl "projects/$plproj/repository/commits/$plsha" | jq -c '.parent_ids // []') \
+    parents=$(gl_object "projects/$plproj/repository/commits/$plsha" | jq -c '.parent_ids // []') \
       || die "could not read the merge commit $plsha of pipeline $pid"
   fi
   viewer=$(gl user 2>/dev/null | jq -r '.username // ""' 2>/dev/null) || viewer=""

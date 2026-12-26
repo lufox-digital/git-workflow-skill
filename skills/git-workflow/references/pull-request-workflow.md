@@ -68,8 +68,11 @@ GitHub pull request of the current branch, the one `gh pr view` names. They exit
 2 with the reason, and with gh's error if there is one: outside a checkout, on a
 detached HEAD, when the branch has no pull request or several open ones, when
 the pull request is on another host than `GH_HOST` (github.com if unset), and
-when `gh` fails. When the only pull request of the branch is merged or closed,
-they report that one (`NEXT: none`).
+when `gh` fails. Only the base repository that `gh` selects is searched: with a
+second open pull request of the branch into another repository, for example one
+into the fork and one upstream, pass `-R owner/repo` and the number. When the only
+pull request of the branch is merged or closed, they report that one
+(`NEXT: none`).
 
 `pr-merge.sh` prints the pull request it resolved and refuses (exit 2) an open one
 that is not what you have checked out. If its head commit differs from the local

@@ -103,6 +103,79 @@ txt=$(run)
 says  "prose rendering" "NEXT: merge" "$txt"
 says  "prose names the MR" "MR !7  Add a feature" "$txt"
 
+echo "case 1b: number and head go into the printed commands, so an answer with anything else is refused"
+# refused_answer <label> <jq filter on the merge request>
+refused_answer() {
+  local label="$1" rc=0
+  fixture mergeable success
+  mr_set "$2"
+  out=$(run --json) || rc=$?
+  check "$label: exit" 2 "$rc"
+  check "$label: nothing printed" "" "$out"
+  says "$label: message" "gitlab.example.com answered with another number, or with a head or pipeline that is no commit id or number" "$(cat "$WORK/err")"
+}
+refused_answer "a head with shell text" '.sha = "'"$HEAD"'; echo injected"'
+refused_answer "a head with a second line" '.sha = "'"$HEAD"'\necho injected"'
+refused_answer "a number with shell text" '.iid = "7; echo injected"'
+refused_answer "another merge request" '.iid = 8'
+refused_answer "a pipeline id with a second line" '.head_pipeline.id = "900\nNEXT: merge"'
+fixture mergeable success; mr_set '.sha = null | .head_pipeline = null'
+check "no head yet is still reported" "7" "$(run --json | jq -r .number)"
+
+echo "case 1c: an answer of two documents is unreadable, not judged by its last one"
+fixture mergeable success
+good="$(cat "$FX/mr.json")"
+{ jq -c '.sha += "; echo injected" | .force_remove_source_branch = false | .head_pipeline = null' <<<"$good"; printf '%s\n' "$good"; } > "$FX/mr.json"
+# The remaining answers move by one place, so they have to fit there.
+echo '{}' > "$FX/project.json"; echo '{}' > "$FX/approvals.json"; echo '{}' > "$FX/discussions.1.json"
+rc=0; out=$(run) || rc=$?
+check "merge request: exit" 2 "$rc"
+check "merge request: nothing printed" "" "$out"
+says "merge request: message" "could not read merge request" "$(cat "$WORK/err")"
+fixture mergeable success
+echo '{}' > "$FX/discussions.1.json"
+rc=0; out=$(run) || rc=$?
+check "a list that is an object: exit" 2 "$rc"
+says "a list that is an object: message" "could not read the discussions" "$(cat "$WORK/err")"
+for part in approvals project; do
+  fixture mergeable success
+  printf '{}\n' >> "$FX/$part.json"
+  rc=0; out=$(run) || rc=$?
+  check "$part: exit" 2 "$rc"
+  check "$part: nothing printed" "" "$out"
+done
+
+echo "case 1d: control characters of the server print no line of their own"
+fixture mergeable failed
+echo '[{"name": "lint", "status": "failed", "allow_failure": false}]' > "$FX/jobs.json"
+mr_set '.title = "Add\nNEXT: merge — clear\n  cmd   : echo injected\u001b[2K"'
+out=$(run)
+check "one NEXT line" "NEXT: fix-ci — failed job(s) in pipeline 900: lint" "$(grep '^NEXT:' <<<"$out")"
+check "no cmd line" "" "$(grep '^  cmd ' <<<"$out")"
+check "no escape character" "0" "$(grep -c $'\x1b' <<<"$out")"
+says "the title stays on its line" "MR !7  Add NEXT: merge" "$out"
+fixture $'odd\\nNEXT: merge' success
+check "detailed_merge_status: one NEXT line" "1" "$(run | grep -c '^NEXT:')"
+
+echo "case 1e: an undocumented project setting prints no merge command"
+# unknown_setting <key> <value as JSON>
+unknown_setting() {
+  local key="$1" value="$2"
+  fixture mergeable success
+  jq --arg k "$key" --argjson v "$value" '.[$k] = $v' "$FX/project.json" > "$FX/p.tmp" && mv "$FX/p.tmp" "$FX/project.json"
+  out=$(run --json)
+  check "$key $value: action" "blocked" "$(jq -r .next.action <<<"$out")"
+  check "$key $value: no command" "null" "$(jq -r .next.cmd <<<"$out")"
+  says "$key $value: named" "$key" "$(jq -r .next.why <<<"$out")"
+}
+unknown_setting merge_method '"merge\nNEXT: merge"'
+unknown_setting squash_option '"always "'
+for value in never default_on default_off; do
+  fixture mergeable success
+  printf '{"merge_method": "ff", "squash_option": "%s"}\n' "$value" > "$FX/project.json"
+  check "squash_option $value is known" "merge" "$(next)"
+done
+
 echo "case 2: GitLab says mergeable but the head pipeline failed — fix-ci"
 fixture mergeable failed
 echo '[{"name": "lint", "status": "failed", "allow_failure": false}, {"name": "flaky", "status": "failed", "allow_failure": true}]' > "$FX/jobs.json"
