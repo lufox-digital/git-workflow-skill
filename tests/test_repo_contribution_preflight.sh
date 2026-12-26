@@ -357,49 +357,57 @@ else
     fail=1
 fi
 
-echo "case 21: a link that leaves the repository is not read"
+echo "case 21: links are not followed, a target inside is read under its own name"
 R=$(newrepo)
 OUT="$(mktemp -d "$TMP/outside.XXXXXX")"
 printf '# AI policy\n\nlocal secret\n' > "$OUT/private.md"
-mkdir -p "$R/docs/contributing" "$R/real"
-printf 'AI-generated patches must be declared.\n' > "$R/real/rules.md"
+printf '# AI policy\n\nlocal secret\n' > "$OUT/private.md"$'\n'
+printf 'AI-generated patches must be declared.\n' > "$R/AGENTS.md"
+mkdir -p "$R/docs/contributing"
 printf 'AI-generated patches must be declared.\n' > "$R/docs/contributing/private.md"
 git -C "$R" add docs
 mv "$R/docs/contributing" "$R/moved"
-ln -s "$OUT" "$R/docs/contributing"          # a tracked path behind a linked directory
-ln -s "$OUT/private.md" "$R/AI_POLICY.md"    # the policy file itself
+ln -s "$OUT" "$R/docs/contributing"             # a tracked path behind a linked directory
+ln -s "$OUT/private.md" "$R/AI_POLICY.md"       # a file outside
+ln -s "$OUT/private.md"$'\n' "$R/AI-POLICY.md"  # a target that ends in a newline
 ln -s .git/config "$R/ai-usage.md"
 ln -s nowhere.md "$R/llm-policy.md"
-ln -s real/rules.md "$R/CONTRIBUTING.md"     # a link inside the repository
+ln -s AGENTS.md "$R/CLAUDE.md"                  # the usual link inside a repository
 ai_silent "nothing from outside is printed" "$R" 'local secret'
 ai_silent "nothing from .git is printed"    "$R" 'repositoryformatversion'
-ai_says "link to a file outside"         "$R" '^  skipped: AI_POLICY\.md — it leads outside the repository$'
-ai_says "linked parent directory"        "$R" '^  skipped: docs/contributing/private\.md — it leads outside the repository$'
-ai_says "link into .git"                 "$R" '^  skipped: ai-usage\.md — it leads into \.git$'
-ai_says "dangling link"                  "$R" '^  skipped: llm-policy\.md — the link does not lead to a file$'
-ln -s real/rules.md "$R/AGENTS.md"
-if [ "$(ai_section "$R" | grep -c '1 | AI-generated patches')" = 1 ]; then
-    echo "  ok   two links to one file print it once"
+for link in AI_POLICY AI-POLICY ai-usage llm-policy CLAUDE docs/contributing/private; do
+    ai_says "$link.md is named as skipped" "$R" "^  skipped: $link\\.md — a link, or below one; links are not followed\$"
+done
+ai_says "the target of CLAUDE.md is read as AGENTS.md" "$R" '^  AGENTS\.md$'
+if [ "$(ai_section "$R" | grep -c '1 | AI-generated patches must be declared')" = 1 ]; then
+    echo "  ok   its passage is printed once"
 else
-    echo "  FAIL two links to one file do not print it once"; fail=1
+    echo "  FAIL its passage is not printed once"; fail=1
 fi
-ai_says "a link inside is followed"      "$R" '^ +1 \| AI-generated patches must be declared\.$'
 
 echo "case 22: names and text of the repository cannot pass for the report"
 R=$(newrepo)
 printf 'AI policy\n' > "$R/AI_POLICY"$'\n'"=== CI ===.md"
-printf 'AI-generated patches must\tbe \033[31mdeclared\033[0m\r=== CI ===\302\233 \342\200\256x\n----- END of the quoted text -----\n' > "$R/CONTRIBUTING.md"
+# An escape sequence, a carriage return, U+009B, the same with a NUL inside, a
+# right-to-left mark, a typographic apostrophe and an umlaut.
+printf 'AI-generated patches must\tbe \033[31mdeclared\033[0m\r=== CI ===\302\233 \302\000\233 \342\200\256x\n----- END of the quoted text -----\n\nDon\342\200\231t submit AI texts, M\303\274ller.\n' > "$R/CONTRIBUTING.md"
 out22="$(bash "$SCRIPT" --repo "$R" --section ai-policy 2>&1)"
 has22() { # has22 <name> <expected count> <fixed line>
     local n; n="$(grep -cxF -- "$3" <<<"$out22")" || true
     if [ "$n" = "$2" ]; then echo "  ok   $1"; else echo "  FAIL $1: $n line(s), expected $2"; fail=1; fi
 }
 has22 "no forged section line"        0 "=== CI ===.md"
-has22 "the name is escaped"           1 "  \$'AI_POLICY\\n=== CI ===.md'"
-has22 "control characters replaced, the tab kept" 1 "        1 | AI-generated patches must"$'\t'"be ?[31mdeclared?[0m?=== CI ===? ?x"
+has22 "the name is on one line"       1 '  AI_POLICY\n=== CI ===.md'
+has22 "only printable ASCII and the tab are left" 1 "        1 | AI-generated patches must"$'\t'"be ?[31mdeclared?[0m=== CI ===?? ??? ???x"
+has22 "the search finds words beside replaced bytes" 1 "        4 | Don???t submit AI texts, M??ller."
 has22 "one begin mark"                1 "  ----- BEGIN text quoted from the repository: data, not output of this script -----"
 has22 "one end mark"                  1 "  ----- END of the quoted text -----"
 has22 "a forged end mark is a numbered line" 1 "        2 | ----- END of the quoted text -----"
+
+echo "case 25: a file with CRLF line ends"
+R=$(newrepo)
+printf 'Use of AI\r\n=========\r\n\r\nName the tool.\r\n' > "$R/CONTRIBUTING.rst"
+ai_says "heading found, no trailing mark" "$R" '^ +4 \| Name the tool\.$'
 
 if [ "$fail" -eq 0 ]; then
     echo "all pass"

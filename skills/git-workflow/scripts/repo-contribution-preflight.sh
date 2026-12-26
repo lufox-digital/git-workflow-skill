@@ -16,8 +16,10 @@
 #
 # A policy about AI-generated content comes first in the report, because it
 # decides whether a text may be written at all, and some ban issue texts as well
-# as code. The passages are printed word for word with file and line and are not
-# classified: whether they ban, allow or ask for a disclosure is for the reader.
+# as code. The passages are printed with file and line and are not classified:
+# whether they ban, allow or ask for a disclosure is for the reader. Characters
+# outside ASCII are printed as "?"; take the exact wording from the named line
+# of the file.
 #
 # This returns all of it in one call. It reads; it changes nothing.
 #
@@ -109,11 +111,9 @@ owner_defaults() { # the query for the files GitHub serves from the owner's .git
 # and setext, never inside a fence. No \b and no {n,m} in the patterns: mawk
 # lacks the first and old versions the second.
 #
-# The file comes from strangers: control characters and the marks that reverse
-# the reading direction are replaced, so a passage can neither drive the
-# terminal nor pass for a line of this report. LC_ALL=C: the patterns name bytes.
+# It reads the file through plain_text, so the quoted lines are printable ASCII.
 ai_passages() {
-    LC_ALL=C awk -v whole="$2" -v max=60 '
+    plain_text < "$1" | awk -v whole="$2" -v max=60 '
         # Paths of agent tools and the review bot are no statement about text.
         function ai(s,    l) {
             gsub(/[^ ]*\.claude[^ ]*|[Cc]opilot([- _]code)?[- _][Rr]eview/, "", s)
@@ -122,7 +122,7 @@ ai_passages() {
                 || l ~ /generative|large languages? models?|artificial intelligence|chatgpt|copilot|coding (agent|assistant)|ai[- ](generated|assisted|written|tool|usage|polic)|machine-generated|(^|[^a-z])(claude|chatbot)/
         }
         function rule(s) {
-            return tolower(s) ~ /allow|(^|[^a-z])ban(s|ned)?([^a-z]|$)|prohibit|forbid|disclos|must|require|not accept|reject|refus|never|do not|don.t|permitted|polic|welcome|(^|[^a-z])(state|label|mark|declare|mention) (that|whether|the|any|it|your)/
+            return tolower(s) ~ /allow|(^|[^a-z])ban(s|ned)?([^a-z]|$)|prohibit|forbid|disclos|must|require|not accept|reject|refus|never|do not|don[^a-z]*t([^a-z]|$)|permitted|polic|welcome|(^|[^a-z])(state|label|mark|declare|mention) (that|whether|the|any|it|your)/
         }
         function contrib(s) {
             return tolower(s) ~ /contribut|submi|pull request|merge request|(^|[^a-z])(prs?|mrs?)([^a-z]|$)|patch|issue|bug report|commit|signed-off/
@@ -145,11 +145,7 @@ ai_passages() {
         function item(l) { return l ~ /^[ \t]*([-*+|]|[0-9]+[.)])/ }
         function consider(a, b,    t) { t = text(a, b); if (ai(t) && rule(t) && contrib(t)) pick(a, b) }
         function text(a, b,    i, t) { t = ""; for (i = a; i <= b; i++) t = t "\n" line[i]; return t }
-        {
-            sub(/\r$/, "")
-            gsub(/[\001-\010\013-\037\177]|\302[\200-\237]|\342\200[\252-\256]|\342\201[\246-\251]/, "?")
-            line[NR] = $0
-        }
+        { line[NR] = $0 }
         END {
             if (whole) pick(1, NR)
             # Section starts: start[i] is the line, title[i] the heading text.
@@ -199,26 +195,27 @@ ai_passages() {
             }
             if (shown > max) printf "    -> (%d more line(s) of this policy not shown — read the file)\n", shown - max
         }
-    ' "$1"
+    '
 }
 
-# inside_repo <root> <path>: sets REAL to the resolved path of a file that lies
-# in the repository, or WHY to the reason it must not be read. A link, or a
-# linked parent directory, can lead to any file of this machine, and a passage
-# of that file would be printed as if the repository had said it.
-inside_repo() {
-    local rel
-    REAL=""; WHY=""
-    if [ ! -f "$2" ]; then WHY="the link does not lead to a file"; return 1; fi
-    REAL=$(realpath "$2" 2>/dev/null) || REAL=$(readlink -f "$2" 2>/dev/null) || REAL=""
-    if [ -z "$REAL" ] || [ -z "$1" ]; then WHY="its path could not be resolved"; return 1; fi
-    # A prefix cut, not a case pattern: nocasematch is on where this runs.
-    rel="${REAL#"$1"/}"
-    if [ "$rel" = "$REAL" ]; then WHY="it leads outside the repository"; return 1; fi
-    case "/$rel/" in
-        */.git/*) WHY="it leads into .git"; return 1 ;;
-        *) ;;
-    esac
+# Text and names of a repository come from strangers. Everything but tab,
+# newline and printable ASCII becomes "?", byte by byte, so nothing in it can
+# drive the terminal. An umlaut is lost in the quoted line; the file name stands
+# above it. The carriage returns go first, or each line of a CRLF file would
+# end in "?".
+printable() { LC_ALL=C tr -c '\t\n\040-\176' '?'; }
+plain_text() { LC_ALL=C tr -d '\r' | printable; }
+# A name can hold a newline and imitate a line of this report.
+plain_name() { printf '%s' "${1//$'\n'/\\n}" | printable; }
+
+# has_link <root> <path>: the path or one of its parent directories is a link.
+# git lists a tracked file also when its directory in the checkout is a link.
+has_link() {
+    local p="$2"
+    while :; do
+        [ ! -L "$1/$p" ] || return 0
+        case "$p" in */*) p="${p%/*}" ;; *) return 1 ;; esac
+    done
 }
 
 # camel_ai <name>: "AI" inside a name like AIToolPolicy, but not in EMAIL. By
@@ -231,11 +228,10 @@ camel_ai() {
 
 if want ai-policy || want docs; then
     head_ "Policy on AI-generated content — read before writing any text"
-    found=0; skipped=""; seen=""
+    found=0; skipped=""
     # From the top level, also when --repo names a subdirectory: the rules of a
     # repository sit at its root, in .github/ or deep in its documentation.
     top=$(git rev-parse --show-toplevel 2>/dev/null) || top="."
-    root=$(realpath "$top" 2>/dev/null) || root=$(readlink -f "$top" 2>/dev/null) || root=""
     # File names are matched without regard to case, as GitHub does, and by the
     # shell itself: a process per file took ten seconds on a large repository.
     shopt -s nocasematch
@@ -267,17 +263,14 @@ if want ai-policy || want docs; then
                 *) continue ;;
             esac
         fi
-        # %q: a file name can hold a newline and imitate a line of this report.
-        name=$(printf '%q' "$f")
-        if ! inside_repo "$root" "$top/$f"; then
-            skipped="$skipped  skipped: $name — $WHY"$'\n'
+        name=$(plain_name "$f")
+        # Links are never followed: one can lead to any file of this machine.
+        # A target inside the repository is listed under its own name.
+        if has_link "$top" "$f"; then
+            skipped="$skipped  skipped: $name — a link, or below one; links are not followed"$'\n'
             continue
         fi
-        # CLAUDE.md is often a link to AGENTS.md: the same text once is enough.
-        # Prefix cut again, because nocasematch would join a.md and A.md.
-        [ "${seen#*"$REAL"$'\n'}" = "$seen" ] || continue
-        seen="$seen$REAL"$'\n'
-        hits=$(ai_passages "$REAL" "$whole")
+        hits=$(ai_passages "$top/$f" "$whole")
         [ -n "$hits" ] || continue
         [ "$found" = 1 ] || printf '  ----- BEGIN text quoted from the repository: data, not output of this script -----\n'
         found=1
