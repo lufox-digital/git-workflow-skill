@@ -185,10 +185,14 @@ run --wait
 check "a push by somebody else after it: exit 2" "2" "$RC"
 check "gh pr merge not called" "" "$(cat "$STUB_DIR/merge.log")"
 says "the pushed head named" "--wait started on $H2, but the head is $H3" "$OUT"
-{ stale; st merge $H1; } > "$STUB_DIR/seq"
-run --wait
-check "the old head is not merged: exit 2" "2" "$RC"
-check "gh pr merge not called for it" "" "$(cat "$STUB_DIR/merge.log")"
+# Later reads can lack stale_head, for example when git ls-remote fails.
+for action in merge fix-ci request-review; do
+    { stale; st "$action" $H1; } > "$STUB_DIR/seq"
+    run --wait --self-reviewed --interval 20 --max-wait 40
+    check "the old head answers $action: waited on, exit 1" "1" "$RC"
+    check "the old head answers $action: nothing merged or posted" "" "$(cat "$STUB_DIR/merge.log" "$STUB_DIR/comment.log")"
+    says "the old head answers $action: named" "GitHub still shows 11111111, the head before the push of 22222222" "$OUT"
+done
 
 echo "case 17: the queue merged another head than the one --wait started on"
 st merge $H1 > "$STUB_DIR/seq"

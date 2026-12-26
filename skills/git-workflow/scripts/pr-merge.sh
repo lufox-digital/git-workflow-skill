@@ -77,9 +77,12 @@
 #                                     #   merged or left the queue, also for an
 #                                     #   entry that was queued before this
 #                                     #   call (it is not enqueued again).
-#                                     # The head of the first read is bound as
-#                                     # with --match-head: a push while
-#                                     # the gate is waited for ends the call
+#                                     # The call is bound to the head of the
+#                                     # first read as with --match-head, or,
+#                                     # when that read still shows the head
+#                                     # before a push from this checkout, to
+#                                     # the pushed commit. A push while the
+#                                     # gate is waited for ends the call
 #                                     # (exit 2).
 #                                     # With --dry-run nothing is waited for.
 #   pr-merge.sh -R owner/repo 123 --wait --request-coderabbit
@@ -111,8 +114,8 @@
 # as for pr-status.sh (PR_STATUS_NO_AGENT_ATTRIBUTION, see its --help).
 #
 # Exit codes: 0 merged (or queued) AND confirmed by reading the PR back.
-# With --wait, 0 also when the PR merged at the head of the first read while the
-# gate was being waited for.
+# With --wait, 0 also when the PR merged at the head the call is bound to while
+# the gate was being waited for.
 # 1 the gate is shut and nothing was attempted, the pull request is a draft
 # (reported at the first read that shows it, also with --wait); with --wait also: the gate
 # turned to a step that is not a waiting one (request-review once the checks
@@ -302,14 +305,20 @@ unnamed_check() {
 # --match-head: compared on every read, so nothing is posted (--self-reviewed,
 # --request-coderabbit) or waited for on another head, and a pull request that
 # somebody merged at another head is not reported as merged. 2, not 1: waiting
-# does not bring the old head back.
+# does not bring the old head back. The one exception is STALE_FROM (see
+# bind_wait_head), which is waited on.
 match_head_check() {
   local now
   [[ -n "$MATCH_HEAD" ]] || return 0
   now=$(jq -r '.headOid // ""' <<<"$STATUS")
   [[ "$now" != "$MATCH_HEAD" ]] || return 0
-  # GitHub still shows the head before the push that --wait is bound to.
-  [[ -z "$STALE_FROM" || "$now" != "$STALE_FROM" || "$PRSTATE" != "OPEN" || "$ACTION" == "merge" ]] || return 0
+  # GitHub still shows the head before the push that --wait is bound to. Every
+  # answer of the gate is about the replaced commit then: wait, post nothing.
+  if [[ -n "$STALE_FROM" && "$now" == "$STALE_FROM" && "$PRSTATE" == "OPEN" ]]; then
+    ACTION="wait"
+    WHY="GitHub still shows ${now:0:8}, the head before the push of ${MATCH_HEAD:0:8}"
+    return 0
+  fi
   die "not merging $REPO#$PR: $MATCH_SAYS $MATCH_HEAD, but the head is ${now:-unknown} (state $PRSTATE). Review that head first."
 }
 
