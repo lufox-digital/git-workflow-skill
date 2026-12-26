@@ -134,6 +134,11 @@
 # comment and merges in one step. This is an explicit operator assertion the
 # tool reads back, not a state it claims to observe (#203).
 #
+# An approval that GitHub dismissed with "The merge-base changed after
+# approval." answers `rebase`, not `request-review`: a new approval on the same
+# head does not count (references/pull-request-workflow.md, "A stacked PR loses
+# its approvals the moment its base merges").
+#
 # --json contract
 #
 # One object, and its field names are THIS SCRIPT'S — not the GraphQL names
@@ -630,6 +635,9 @@ collect_raw() {
         # below: see body_freshness. lastEditedAt is null for a body nobody
         # edited, and createdAt is then when it was written.
         createdAt lastEditedAt
+        # Why an approval went away; see $merge_base_dismissed.
+        timelineItems(last:20, itemTypes:[REVIEW_DISMISSED_EVENT]){ nodes{
+          ... on ReviewDismissedEvent{ createdAt dismissalMessage review{ commit{ oid } } } } }
         # The last page, not the first: a Self-review attestation (see the
         # header) is posted at the end of a conversation, and an old page
         # would go blind on exactly the PRs long enough to need one.
