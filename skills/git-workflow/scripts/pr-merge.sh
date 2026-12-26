@@ -76,7 +76,14 @@
 #                                     # - on a merge queue, until the entry has
 #                                     #   merged or left the queue, also for an
 #                                     #   entry that was queued before this
-#                                     #   call (it is not enqueued again).
+#                                     #   call (it is not enqueued again);
+#                                     # - while the gate answers merge, but the
+#                                     #   draft state ended less than
+#                                     #   PR_MERGE_CODERABBIT_START_MAX seconds
+#                                     #   ago (default 120) and CodeRabbit,
+#                                     #   which starts only then, has no result
+#                                     #   for the head yet. Without --wait one
+#                                     #   line on stderr says so.
 #                                     # The call is bound to the head of the
 #                                     # first read as with --match-head, or,
 #                                     # when that read still shows the head
@@ -222,6 +229,15 @@ fi
 # sent on the second can still be refused. Settable for the tests.
 CR_MARGIN="${PR_MERGE_CODERABBIT_MARGIN:-60}"
 [[ "$CR_MARGIN" =~ ^(0|[1-9][0-9]*)$ ]] || CR_MARGIN=60
+# Seconds after the end of the draft state in which a missing CodeRabbit result
+# holds a merge (coderabbit_start_check). It covers the start of the review, not
+# its length: a started review has a running check, and the gate waits for that.
+# CodeRabbit first wrote 15 s after ready on
+# lufox-digital/docker-development-skill#183, and 1 to 30 s after it on 82 pull
+# requests of 2026-12-26; 120 is four times the longest. The full time is spent
+# only where CodeRabbit never starts.
+CR_START_MAX="${PR_MERGE_CODERABBIT_START_MAX:-120}"
+[[ "$CR_START_MAX" =~ ^(0|[1-9][0-9]*)$ ]] || CR_START_MAX=120
 
 # A GitLab merge request (host/group/project, #331) is read by pr-status.sh,
 # but this script merges with gh only. Refuse before anything is called and
@@ -342,6 +358,28 @@ bind_wait_head() {
   fi
 }
 
+# CodeRabbit skips drafts and starts when the draft state ends. Until its first
+# write no review is in flight and the gate answers merge; #183 (see
+# CR_START_MAX) was queued 14 s after ready and merged with three findings open.
+# --wait turns that merge into a wait; without it the merge goes on with a note.
+coderabbit_start_check() {
+  local since age
+  [[ "$ACTION" == "merge" ]] || return 0
+  since=$(jq -r '.coderabbit_due_since // ""' <<<"$STATUS")
+  age=$(jq -rn --arg t "$since" 'now - ($t | fromdateiso8601) | floor' 2>/dev/null) || return 0
+  # The draft state ended before this call, so the age is at least the run time
+  # of the call: a local clock behind GitHub's cannot stretch the wait.
+  [[ "$age" -ge "$SECONDS" ]] || age=$SECONDS
+  [[ "$age" -lt "$CR_START_MAX" ]] || return 0
+  if [[ "$WAIT" == "1" && "$DRY" != "1" ]]; then
+    ACTION="wait"
+    WHY="marked ready at $since and CodeRabbit has no result for this head yet; holding the merge for it until ${CR_START_MAX}s after that time"
+  else
+    printf 'pr-merge: note: %s#%s was marked ready at %s and CodeRabbit has no result for this head yet, so its findings can come after the merge; --wait holds the merge for it\n' \
+      "$REPO" "$PR" "$since" >&2
+  fi
+}
+
 # With "soft" (the re-reads of --wait), a failed read returns 1 and leaves
 # every variable as the previous read set it: one failed read is not a gate
 # state. Without it, a failed read ends the script with exit 2.
@@ -389,6 +427,7 @@ EOF
   unnamed_check
   bind_wait_head
   match_head_check
+  coderabbit_start_check
 }
 
 # A draft is never merged, whatever its checks do. pr-status.sh answers wait for
