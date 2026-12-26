@@ -20,7 +20,7 @@
             "type": "command",
             "command": "env -u VIRTUAL_ENV -u CONDA_PREFIX uv run --directory \"${CLAUDE_PLUGIN_ROOT}\" \"${CLAUDE_PLUGIN_ROOT}/scripts/deny_repl_pr_poll.py\"",
             "timeout": 30,
-            "onFailure": "allow"
+            "onFailure": "continue"
           }
         ]
       }
