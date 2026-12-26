@@ -36,6 +36,7 @@ says() { # says <name> <pattern> <haystack>
 
 H1=1111111111111111111111111111111111111111
 H2=2222222222222222222222222222222222222222
+H3=3333333333333333333333333333333333333333
 
 # st <action> <head> [state] -> one pr-status.sh --json line
 st() {
@@ -171,11 +172,23 @@ run --wait --self-reviewed
 check "exit 2" "2" "$RC"
 check "nothing posted" "" "$(cat "$STUB_DIR/comment.log")"
 
+# The first read shows the head before a push from this checkout (stale_head);
+# pr-status.sh names the pushed commit.
+stale() { st wait $H1 | sed 's/"next":{/"next":{"stale_head":true,"pushed_head":"'"$H2"'",/'; }
 echo "case 16: GitHub still shows the head before a push — --wait binds to the pushed head"
-{ st wait $H1 | sed 's/"next":{/"next":{"stale_head":true,/'; st wait $H2; st merge $H2; } > "$STUB_DIR/seq"
+{ stale; st wait $H1; st wait $H2; st merge $H2; } > "$STUB_DIR/seq"
 MERGED_AT=$H2 run --wait
 check "exit 0" "0" "$RC"
 says "the pushed head in the merge call" "--match-head-commit $H2" "$(cat "$STUB_DIR/merge.log")"
+{ stale; st merge $H3; } > "$STUB_DIR/seq"
+run --wait
+check "a push by somebody else after it: exit 2" "2" "$RC"
+check "gh pr merge not called" "" "$(cat "$STUB_DIR/merge.log")"
+says "the pushed head named" "--wait started on $H2, but the head is $H3" "$OUT"
+{ stale; st merge $H1; } > "$STUB_DIR/seq"
+run --wait
+check "the old head is not merged: exit 2" "2" "$RC"
+check "gh pr merge not called for it" "" "$(cat "$STUB_DIR/merge.log")"
 
 echo "case 17: the queue merged another head than the one --wait started on"
 st merge $H1 > "$STUB_DIR/seq"
@@ -183,13 +196,13 @@ QUEUED_READS=2 MERGED_AT=$H2 run --wait
 check "exit 2" "2" "$RC"
 says "merged head named" "reads as merged, but at head $H2, while --wait started on $H1" "$OUT"
 
-echo "case 18: a stale first read of a queued pull request is bound to the queued head"
-st wait $H1 | sed 's/"next":{/"queue_entry":{"position":1},"next":{"stale_head":true,/' > "$STUB_DIR/seq"
-QUEUED_READS=2 MERGED_AT=$H2 run --wait
-check "exit 2" "2" "$RC"
-says "merged head named" "reads as merged, but at head $H2, while --wait started on $H1" "$OUT"
+echo "case 18: a stale first read of a queued pull request is bound to the pushed head"
+stale | sed 's/"next":{/"queue_entry":{"position":1},"next":{/' > "$STUB_DIR/seq"
 QUEUED_READS=2 MERGED_AT=$H1 run --wait
-check "the queued head merges" "0" "$RC"
+check "the queue merged the old head: exit 2" "2" "$RC"
+says "merged head named" "reads as merged, but at head $H1, while --wait started on $H2" "$OUT"
+QUEUED_READS=2 MERGED_AT=$H2 run --wait
+check "the pushed head merges" "0" "$RC"
 
 if [ "$fail" -eq 0 ]; then
     echo "all pass"

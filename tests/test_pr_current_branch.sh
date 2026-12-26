@@ -258,12 +258,17 @@ holds "waited first" "waiting on o/r#7" "$err"
 holds "names the new head" "is not its head commit 01234567" "$err"
 lacks "no merge" "$MERGE_CALL" "$calls"
 
-echo "case 7: merged by someone else while --wait waits, after a push"
+echo "case 7: merged by someone else while --wait waits"
 reset; gate graphql.json "$HEAD_OID" IN_PROGRESS; sed -i 's/"CLEAN"/"UNSTABLE"/' "$WORK/graphql.json"
 gate graphql.next "$other" COMPLETED; sed -i 's/"state": "OPEN"/"state": "MERGED"/' "$WORK/graphql.next"
 run "$CLONE" pr-merge.sh --wait --interval 1 --max-wait 5
-check "exit" 0 "$rc"
-holds "says it merged meanwhile" "merged while waiting for the gate" "$out"
+check "at another head: exit" 2 "$rc"
+holds "at another head: names it" "--wait started on $HEAD_OID, but the head is $other (state MERGED)" "$err"
+reset; gate graphql.json "$HEAD_OID" IN_PROGRESS; sed -i 's/"CLEAN"/"UNSTABLE"/' "$WORK/graphql.json"
+gate graphql.next "$HEAD_OID" COMPLETED; sed -i 's/"state": "OPEN"/"state": "MERGED"/' "$WORK/graphql.next"
+run "$CLONE" pr-merge.sh --wait --interval 1 --max-wait 5
+check "at the same head: exit" 0 "$rc"
+holds "at the same head: says it merged meanwhile" "merged while waiting for the gate" "$out"
 
 echo "case 8: a commit made in the checkout while --wait waits does not stop the merge"
 reset; gate graphql.json "$HEAD_OID" IN_PROGRESS; sed -i 's/"CLEAN"/"UNSTABLE"/' "$WORK/graphql.json"
@@ -297,6 +302,17 @@ check "without --wait: exit" 1 "$rc"
 holds "without --wait: the reason is the lagging push" "GitHub has not processed the push" "$err"
 lacks "without --wait: no advice to push" "Push or pull" "$err"
 lacks "without --wait: no merge" "$MERGE_CALL" "$calls"
+reset
+run "$CLONE" pr-status.sh --json
+check "pr-status.sh names the pushed commit" "$PUSHED" "$(jq -r .next.pushed_head <<<"$out")"
+reset; gate graphql.next "$PUSHED" COMPLETED
+run "$CLONE" pr-merge.sh -R o/r 7 --wait --interval 1 --max-wait 5
+holds "--wait on a named pull request: merges once GitHub shows the pushed head" "pr merge 7 --repo o/r --merge --match-head-commit $PUSHED" "$calls"
+reset; gate graphql.next 4444444444444444444444444444444444444444 COMPLETED
+run "$CLONE" pr-merge.sh -R o/r 7 --wait --interval 1 --max-wait 5
+check "--wait on a named pull request, another push after it: exit" 2 "$rc"
+holds "--wait on a named pull request, another push after it: says so" "--wait started on $PUSHED, but the head is 4444444444444444444444444444444444444444" "$err"
+lacks "--wait on a named pull request, another push after it: no merge" "$MERGE_CALL" "$calls"
 reset; gate graphql.next "$PUSHED" COMPLETED
 run "$CLONE" pr-merge.sh --wait --interval 1 --max-wait 5
 holds "--wait: merges once GitHub shows the pushed head" "pr merge 7 --repo o/r --merge --match-head-commit $PUSHED" "$calls"

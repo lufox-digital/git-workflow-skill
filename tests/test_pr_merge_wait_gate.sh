@@ -288,7 +288,7 @@ says_not "no re-run advice" "Run the same command again" "$err"
 echo "case 13b: --self-reviewed --wait, the first read is stale and request-review appears on the pushed head — exit 1, no attestation, re-run advice"
 reset
 st status.1.json await-review "$RWHY"
-sed -i 's/{"action":/{"stale_head": true, "action":/' "$STUB_DIR/status.1.json"
+sed -i 's/{"action":/{"stale_head": true, "pushed_head": "77aa00ffbeefcafe", "action":/' "$STUB_DIR/status.1.json"
 st status.json request-review "no review on the head"
 sed -i 's/"method": "--merge"/"method": "--merge", "reason": "bot-review-unsatisfiable"/; s/"author": "me"/"author": "me", "viewer_is_author": true/; s/"headOid": "499b3ea8deadbeef"/"headOid": "77aa00ffbeefcafe"/' "$STUB_DIR/status.json"
 out=$(run --wait --self-reviewed); rc=$?
@@ -301,7 +301,7 @@ says  "says to run the same command again" "--self-reviewed posted no attestatio
 echo "case 13c: as 13b, but checks never settle — the --max-wait exit keeps the re-run advice"
 reset
 st status.1.json await-review "$RWHY"
-sed -i 's/{"action":/{"stale_head": true, "action":/' "$STUB_DIR/status.1.json"
+sed -i 's/{"action":/{"stale_head": true, "pushed_head": "77aa00ffbeefcafe", "action":/' "$STUB_DIR/status.1.json"
 st status.json request-review "no review on the head"
 sed -i 's/"method": "--merge"/"method": "--merge", "reason": "bot-review-unsatisfiable"/; s/"author": "me"/"author": "me", "viewer_is_author": true, "checks_settled": false/; s/"headOid": "499b3ea8deadbeef"/"headOid": "77aa00ffbeefcafe"/' "$STUB_DIR/status.json"
 out=$(run --wait --self-reviewed --interval 20 --max-wait 40); rc=$?
@@ -416,7 +416,7 @@ says  "names the missing approval" "posted no attestation: a host approval is mi
 echo "case 19d: #530 — request-review on a new head under REVIEW_REQUIRED — no re-run advice"
 reset
 st status.1.json await-review "$RWHY"
-sed -i 's/{"action":/{"stale_head": true, "action":/' "$STUB_DIR/status.1.json"
+sed -i 's/{"action":/{"stale_head": true, "pushed_head": "77aa00ffbeefcafe", "action":/' "$STUB_DIR/status.1.json"
 st status.json request-review "no review on the head"
 sed -i 's/"method": "--merge"/"method": "--merge", "reason": "bot-review-unsatisfiable"/; s/"author": "me"/"author": "me", "viewer_is_author": true, "reviewDecision": "REVIEW_REQUIRED"/; s/"headOid": "499b3ea8deadbeef"/"headOid": "77aa00ffbeefcafe"/' "$STUB_DIR/status.json"
 out=$(run --wait --self-reviewed); rc=$?

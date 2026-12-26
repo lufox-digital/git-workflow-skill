@@ -167,7 +167,7 @@ skill_version() {
 }
 
 REPO=""; PR=""; DRY=0; SELF_REVIEWED=0; RETARGET=0; WAIT=0; REQUEST_CR=0; ACCEPT_STEP_FAILURES=0
-MATCH_HEAD=""; MATCH_SAYS="--match-head names"
+MATCH_HEAD=""; MATCH_SAYS="--match-head names"; STALE_FROM=""
 WAIT_INTERVAL=20; WAIT_MAX=3600; WAIT_TUNED=0
 # One read during --wait may take at most this long (the bound pr-status.sh
 # puts on its own rate-limit lookup).
@@ -307,21 +307,26 @@ match_head_check() {
   local now
   [[ -n "$MATCH_HEAD" ]] || return 0
   now=$(jq -r '.headOid // ""' <<<"$STATUS")
-  [[ "$now" == "$MATCH_HEAD" ]] \
-    || die "not merging $REPO#$PR: $MATCH_SAYS $MATCH_HEAD, but the head is ${now:-unknown} (state $PRSTATE). Review that head first."
+  [[ "$now" != "$MATCH_HEAD" ]] || return 0
+  # GitHub still shows the head before the push that --wait is bound to.
+  [[ -z "$STALE_FROM" || "$now" != "$STALE_FROM" || "$PRSTATE" != "OPEN" || "$ACTION" == "merge" ]] || return 0
+  die "not merging $REPO#$PR: $MATCH_SAYS $MATCH_HEAD, but the head is ${now:-unknown} (state $PRSTATE). Review that head first."
 }
 
 # --wait without --match-head: the head of the first read is the one the caller
 # decided to merge, so it is named from then on as if by --match-head. A push
 # during the wait would otherwise be merged unreviewed as soon as the gate opens
-# for it. Not on a stale read: right after a push GitHub can still show the old
-# head, and the wait is for the new one. A queued pull request is bound all the
-# same: the queue merges the head that this read shows.
+# for it. Right after a push GitHub can still show the old head (stale_head of
+# pr-status.sh). The call is for the pushed head then, so that one is named, and
+# STALE_FROM keeps the old one as a head to wait on, never to merge.
 bind_wait_head() {
   [[ "$WAIT" == "1" && "$DRY" != "1" && -z "$MATCH_HEAD" ]] || return 0
-  [[ "$INQUEUE" == "true" || "$(jq -r '.next.stale_head // false' <<<"$STATUS")" != "true" ]] || return 0
-  MATCH_HEAD=$(jq -r '.headOid // ""' <<<"$STATUS")
   MATCH_SAYS="--wait started on"
+  MATCH_HEAD=$(jq -r '.headOid // ""' <<<"$STATUS")
+  if [[ "$(jq -r '.next.stale_head // false' <<<"$STATUS")" == "true" ]]; then
+    STALE_FROM=$MATCH_HEAD
+    MATCH_HEAD=$(jq -r '.next.pushed_head // .headOid // ""' <<<"$STATUS")
+  fi
 }
 
 # With "soft" (the re-reads of --wait), a failed read returns 1 and leaves
@@ -653,9 +658,9 @@ EOF
 # one the flag accepts, the caller is the PR's human author, and the head is
 # still the head the call started on (START_HEAD). An attestation is never
 # minted mid-wait for a head the operator may not have seen: a new head
-# ends the call with exit 2 (match_head_check). Only after a stale first read,
-# which binds nothing, does the call go on to the pushed head; there it ends with
-# exit 1 and says to run the same command again.
+# ends the call with exit 2 (match_head_check). Only the pushed head
+# after a stale first read is waited for; START_HEAD is still the old one, so the
+# call ends there with exit 1 and says to run the same command again.
 #
 # A dry run waits for nothing: it reports what the gate answers now.
 #
