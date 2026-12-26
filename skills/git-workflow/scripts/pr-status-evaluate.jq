@@ -551,8 +551,9 @@
        | {author: .author.login, review_id: .databaseId, commit: (.commit.oid // null),
           url: .url, submitted_at: .submittedAt,
           count: ($sections | map(.count) | add), sections: $sections,
-          answered: ("pullrequestreview-\(.databaseId)(?![0-9])" as $link
-                     | any($responder_bodies[]; test($link)))}]) as $review_body_findings
+          # The literal URL, not followed by a digit: ids share prefixes.
+          answered: ((.url // "") as $url | $url != ""
+                     and any($responder_bodies[] | split($url)[1:][]; test("^[0-9]") | not))}]) as $review_body_findings
     # A cancelled context that reported again under the same name is STALE:
     # the later row is the answer and the cancelled one is a leftover. One that
     # never reported again is genuinely unmet and still shuts the gate — but it

@@ -48,6 +48,8 @@ chmod +x "$STUB_DIR/gh"
 # head is the PR head, which may be a later commit than the review's.
 # comments-json is a list of [login, createdAt, body]. An absolute fixture path
 # is used as it is.
+# AUTHOR names another pull request author than the viewer "someone";
+# AUTHOR_TYPE=Bot makes it a bot.
 # With WINDOW=short the GraphQL window holds only the approving review and
 # claims 60 in totalCount, so the fixture's reviews are reachable only through
 # the REST read; WINDOW_REST=missing makes that read fail, WINDOW_REST=short
@@ -98,7 +100,8 @@ json.dump({"data": {"viewer": {"login": "someone"}, "repository": {
         "createdAt": "2026-11-12T10:00:00Z", "lastEditedAt": "2026-11-12T23:30:00Z",
         "mergeQueue": None, "mergeQueueEntry": None,
         "mergeable": "MERGEABLE", "mergeStateStatus": "CLEAN", "reviewDecision": "APPROVED",
-        "author": {"login": "someone", "__typename": "User"},
+        "author": {"login": os.environ.get("AUTHOR", "someone"),
+                   "__typename": os.environ.get("AUTHOR_TYPE", "User")},
         "baseRefName": "main", "headRefName": "f", "headRefOid": head,
         "isCrossRepository": False,
         "comments": {"nodes": nodes},
@@ -203,6 +206,29 @@ stub moodle-docker-109.json 03a1c5fbc447dfe2ae1469f614b0017f4de293b4 \
 case_ "the link of a review whose number only starts with this one does not answer it" \
       address-comments "$UNANSWERED_109" \
       "$OPEN_109"
+
+stub moodle-docker-109.json 03a1c5fbc447dfe2ae1469f614b0017f4de293b4 \
+     '[["someone", "2026-11-12T17:40:00Z", "pullrequestreview-5879112466 is still open; see also '"${URL_109/pull\/109/pull\/108}"'"]]'
+case_ "the number without the link, or a link to another pull request, does not answer it" \
+      address-comments "$UNANSWERED_109" \
+      "$OPEN_109"
+
+# Author and viewer are two people: the link of either one answers.
+for who in contributor someone; do
+  AUTHOR=contributor stub moodle-docker-109.json 03a1c5fbc447dfe2ae1469f614b0017f4de293b4 \
+       '[["'"$who"'", "2026-11-12T17:40:00Z", "'"$URL_109"': fixed."]]'
+  got="$(PATH="$STUB_DIR:$PATH" bash "$SCRIPT" -R o/r 7 --json | jq -c '[.review_body_findings[].answered]')"
+  ran=$((ran + 1))
+  if [[ "$got" == '[true]' ]]; then echo "  ok   the link of $who answers on a pull request of contributor"
+  else echo "  FAIL the link of $who answers on a pull request of contributor: $got"; fail=1; fi
+done
+# On a bot's pull request only the viewer answers.
+AUTHOR=renovate AUTHOR_TYPE=Bot stub moodle-docker-109.json 03a1c5fbc447dfe2ae1469f614b0017f4de293b4 \
+     '[["renovate", "2026-11-12T17:40:00Z", "'"$URL_109"': fixed."]]'
+got="$(PATH="$STUB_DIR:$PATH" bash "$SCRIPT" -R o/r 7 --json | jq -c '[.review_body_findings[].answered]')"
+ran=$((ran + 1))
+if [[ "$got" == '[false]' ]]; then echo "  ok   the link of a bot author does not answer"
+else echo "  FAIL the link of a bot author does not answer: $got"; fail=1; fi
 
 stub moodle-docker-109.json 03a1c5fbc447dfe2ae1469f614b0017f4de293b4 \
      '[["coderabbitai", "2026-11-12T17:40:00Z", "See '"$URL_109"'"]]'
@@ -323,5 +349,5 @@ case_ "t3x-nr-passkeys-fe#149 verbatim: outside diff comments named by an image"
       address-comments '[{"review_id":6243435620,"commit7":"641f08d","count":2,"answered":false}]' \
       "  review body : coderabbitai 2 outside diff range comment(s) outside threads (review 6243435620, commit 641f08d)$(open_ t3x-nr-passkeys-fe-149.json 6243435620)"
 
-[[ "$ran" == 27 ]] || { echo "  FAIL ran $ran of 27 cases"; fail=1; }
+[[ "$ran" == 31 ]] || { echo "  FAIL ran $ran of 31 cases"; fail=1; }
 exit "$fail"

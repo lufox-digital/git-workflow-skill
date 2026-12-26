@@ -125,10 +125,12 @@ or the author links that review (on a bot's pull request: by you). Read the
 findings with `gh api repos/<owner>/<repo>/pulls/<number>/reviews/<id> --jq .body`,
 because `--threads` does not show them. The label of a section can be an image
 there: look for `alt="Additional comments"` or `alt="Outside diff"` under the
-heading `#### Inline Comments`. The entries below such a label have no thread;
-entries below a severity image, such as `alt="Minor"`, have one and are answered
-there. Fix or reject each finding, then say in a PR
-comment what was done and put the link of the review into it
+heading `#### Inline Comments`. The entries below such a label have no thread.
+Under that heading, entries below a severity image, such as `alt="Minor"`, have
+a thread and are answered there. Entries under `#### Architecture Findings` also
+have a severity image, but never a thread: answer them in the PR comment. Fix or
+reject each finding, then say in a PR comment what was done and put the link of
+the review into it
 (`https://github.com/<owner>/<repo>/pull/<number>#pullrequestreview-<id>`; the
 `review body :` line prints it). One comment can link several reviews. Nothing
 else clears the rung: no comment without the link, such as an own review, and
@@ -3579,7 +3581,9 @@ green.
 
 Arm auto-merge / enqueue **only when all five hold**:
 
-1. **Zero unresolved review threads** (GraphQL `reviewThreads`, not the UI).
+1. **Zero unresolved review threads** (GraphQL `reviewThreads`, not the UI),
+   and no `review body :` line of `pr-status.sh` that says `open`: these
+   findings have no thread, and GitHub does not know them.
 2. **All checks green** — including non-required ones you intend to honor.
 3. **No pending review request** (`gh pr view --json reviewRequests` is `[]`)
    — a re-requested bot review that has not landed yet counts as pending.
