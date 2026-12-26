@@ -25,17 +25,23 @@ BASE=ebb2250ca810f399ddd65bef2c4e5958e3a9d890
 
 fail=0
 check() { # check <name> <expected> <actual>
-    if [ "$2" = "$3" ]; then
-        echo "  ok   $1"
+    local name="$1" want="$2" got="$3"
+    if [[ "$want" == "$got" ]]; then
+        echo "  ok   $name"
     else
-        echo "  FAIL $1: expected '$2', got '$3'"
+        echo "  FAIL $name: expected '$want', got '$got'"
         fail=1
     fi
 }
+exits() { # exits <expected>: the exit code in rc
+    local want="$1"
+    check "exit code" "$want" "$rc"
+}
 says() { # says <name> <pattern> <haystack>
-    case "$3" in
-        *"$2"*) echo "  ok   $1" ;;
-        *)      echo "  FAIL $1: output does not contain '$2'"; fail=1 ;;
+    local name="$1" pattern="$2" text="$3"
+    case "$text" in
+        *"$pattern"*) echo "  ok   $name" ;;
+        *)            echo "  FAIL $name: output does not contain '$pattern'"; fail=1 ;;
     esac
 }
 
@@ -89,11 +95,10 @@ $CR_RANGE"
 # gate <file> <seconds since ready|never> <CodeRabbit comment|-> [attested|open]
 #      [CodeRabbit check: none|running|ended] [unresolved threads]
 gate() {
-    local ready=null now
-    now=$(date +%s)
-    [ "$2" = never ] || ready=$((now - $2))
-    jq -n --arg head "$HEAD" --argjson ready "$ready" --arg cr "$3" --arg att "${4:-attested}" \
-          --arg run "${5:-none}" --argjson threads "${6:-0}" '
+    local out="$1" since="$2" cr="$3" att="${4:-attested}" run="${5:-none}" threads="${6:-0}" ready=null
+    [[ "$since" == never ]] || ready=$(($(date +%s) - since))
+    jq -n --arg head "$HEAD" --argjson ready "$ready" --arg cr "$cr" --arg att "$att" \
+          --arg run "$run" --argjson threads "$threads" '
       def row($n; $status): {__typename: "CheckRun", id: $n, name: $n, status: $status, detailsUrl: "u",
         conclusion: (if $status == "COMPLETED" then "SUCCESS" else null end), startedAt: "2026-12-26T17:30:00Z"};
       ([row("CI"; "COMPLETED")] + (if $run == "none" then [] else [row("CodeRabbit"; if $run == "ended" then "COMPLETED" else "IN_PROGRESS" end)] end)) as $rows
@@ -117,13 +122,13 @@ gate() {
             allCommits: {nodes: [{commit: {oid: $head, signature: {isValid: true}}}]},
             commits: {nodes: [{commit: {oid: $head, committedDate: "2026-12-26T17:28:14Z",
               statusCheckRollup: {state: "SUCCESS", contexts: {pageInfo: {hasNextPage: false}, nodes: $rows}}}}]}
-          }}}}' > "$STUB_DIR/$1"
+          }}}}' > "$STUB_DIR/$out"
 }
 
 reset() { rm -f "$STUB_DIR"/gate* "$STUB_DIR/sleep.log"; : > "$STUB_DIR/calls.log"; }
 run() { (cd "$STUB_DIR" && PATH="$STUB_DIR:$PATH" bash "$SCRIPTS/pr-merge.sh" -R o/r 183 "$@" 2>"$STUB_DIR/err"); }
 merges() { grep -c '^pr merge$' "$STUB_DIR/calls.log"; }
-sleeps() { if [ -f "$STUB_DIR/sleep.log" ]; then tr '\n' ' ' < "$STUB_DIR/sleep.log" | sed 's/ $//'; fi; }
+sleeps() { if [[ -f "$STUB_DIR/sleep.log" ]]; then tr '\n' ' ' < "$STUB_DIR/sleep.log" | sed 's/ $//'; fi; }
 notes() { grep -c 'CodeRabbit has no result' "$STUB_DIR/err"; }
 
 echo "case 1: #183 — ready 14 s ago, no review yet: waits, sees the findings, merges nothing"
@@ -134,7 +139,7 @@ gate gate.3.json 34 "$CR_RUNNING" attested running
 gate gate.json 280 "$CR_CLEAN" attested ended 3
 run --self-reviewed --match-head "$HEAD" --wait >/dev/null; rc=$?
 err=$(cat "$STUB_DIR/err")
-check "exit code" "1" "$rc"
+exits 1
 check "nothing merged" "0" "$(merges)"
 says  "says what it waits for" "waiting on o/r#183 — wait: marked ready at" "$err"
 says  "then waits for the running review" "check(s) still running" "$err"
@@ -146,7 +151,7 @@ gate gate.1.json 14 "$CR_DRAFT"
 gate gate.2.json 34 "$CR_RUNNING" attested running
 gate gate.json 280 "$CR_CLEAN" attested ended
 run --wait >/dev/null; rc=$?
-check "exit code" "0" "$rc"
+exits 0
 check "one wait for the start, one for the review" "20 20" "$(sleeps)"
 check "merged once" "1" "$(merges)"
 
@@ -156,7 +161,7 @@ reset
 gate gate.1.json 15 "$CR_RUNNING"
 gate gate.json 280 "$CR_CLEAN" attested ended
 run --wait >/dev/null; rc=$?
-check "exit code" "0" "$rc"
+exits 0
 check "waited once" "20" "$(sleeps)"
 
 echo "case 3b: only an earlier head has a result, named as a short SHA — waits"
@@ -164,7 +169,7 @@ reset
 gate gate.1.json 14 "$CR_SHORT"
 gate gate.json 280 "$CR_CLEAN" attested ended
 run --wait >/dev/null; rc=$?
-check "exit code" "0" "$rc"
+exits 0
 check "waited once" "20" "$(sleeps)"
 
 echo "case 4: a review in flight long after ready — waits for its check run as before"
@@ -172,16 +177,17 @@ reset
 gate gate.1.json 3600 "$CR_RUNNING" attested running
 gate gate.json 3600 "$CR_CLEAN" attested ended
 run --wait >/dev/null; rc=$?
-check "exit code" "0" "$rc"
+exits 0
 check "waited once" "20" "$(sleeps)"
 check "no word about a start" "0" "$(notes)"
 
 at_once() { # at_once <name>: --wait merges on the first read
+    local name="$1"
     run --wait >/dev/null; rc=$?
-    check "$1: exit code" "0" "$rc"
-    check "$1: no wait" "" "$(sleeps)"
-    check "$1: merged once" "1" "$(merges)"
-    check "$1: no word about a start" "0" "$(notes)"
+    check "$name: exits 0" "0" "$rc"
+    check "$name: no wait" "" "$(sleeps)"
+    check "$name: merged once" "1" "$(merges)"
+    check "$name: no word about a start" "0" "$(notes)"
 }
 echo "case 5: nothing to wait for — merges at once"
 reset; gate gate.json 3600 "$CR_DRAFT";    at_once "ready an hour ago"
@@ -195,15 +201,15 @@ echo "case 6: CodeRabbit never starts — the limit ends the wait, then merges"
 reset
 gate gate.json 14 "$CR_DRAFT"
 PR_MERGE_CODERABBIT_START_MAX=20 run --wait --interval 1 --max-wait 30 >/dev/null; rc=$?
-check "exit code" "0" "$rc"
-check "waited" "true" "$([ -n "$(sleeps)" ] && echo true || echo false)"
+exits 0
+check "waited" "true" "$([[ -n "$(sleeps)" ]] && echo true || echo false)"
 check "merged once" "1" "$(merges)"
 
 echo "case 7: a local clock behind GitHub's does not lengthen the wait"
 reset
 gate gate.json -3600 "$CR_DRAFT"
 PR_MERGE_CODERABBIT_START_MAX=3 run --wait --interval 1 --max-wait 15 >/dev/null; rc=$?
-check "exit code" "0" "$rc"
+exits 0
 check "merged once" "1" "$(merges)"
 
 echo "case 8: without --wait — merges as before and says once why that can be too early"
@@ -211,7 +217,7 @@ reset
 gate gate.1.json 14 "$CR_DRAFT" open
 gate gate.json 14 "$CR_DRAFT"
 run --self-reviewed >/dev/null; rc=$?
-check "exit code" "0" "$rc"
+exits 0
 check "merged once" "1" "$(merges)"
 check "no wait" "" "$(sleeps)"
 check "one line" "1" "$(notes)"
@@ -221,7 +227,7 @@ echo "case 9: --wait --dry-run waits for nothing"
 reset
 gate gate.json 14 "$CR_DRAFT"
 out=$(run --wait --dry-run); rc=$?
-check "exit code" "0" "$rc"
+exits 0
 says  "prints the command" "gh pr merge 183" "$out"
 check "no wait" "" "$(sleeps)"
 check "nothing merged" "0" "$(merges)"
