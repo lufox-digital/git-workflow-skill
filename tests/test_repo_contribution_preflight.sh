@@ -409,6 +409,91 @@ R=$(newrepo)
 printf 'Use of AI\r\n=========\r\n\r\nName the tool.\r\n' > "$R/CONTRIBUTING.rst"
 ai_says "heading found, no trailing mark" "$R" '^ +4 \| Name the tool\.$'
 
+# A clone can hold a .tool-versions that links to a private file of the reader.
+echo "case 26: no section follows a link out of the repository"
+R=$(newrepo)
+OUT="$(mktemp -d "$TMP/outside.XXXXXX")"
+printf 'local secret\n' > "$OUT/private"
+printf 'blank_issues_enabled: local secret\n' > "$OUT/config.yml"
+printf 'local-secret export-ignore\n' > "$OUT/.gitattributes"
+printf 'jobs:\n  local-secret:\n    uses: x\n' > "$OUT/ci.yml"
+printf '<phar name="local-secret" version="1"/>\n' > "$OUT/phars.xml"
+printf '{"autoload": {}}\n' > "$OUT/composer.json"
+printf '# local secret build\n' > "$OUT/README.md"
+mkdir -p "$R/.github"
+for f in .tool-versions .php-version .nvmrc rust-toolchain.toml; do ln -s "$OUT/private" "$R/$f"; done
+ln -s "$OUT" "$R/.phive"
+ln -s "$OUT" "$OUT/private-dir"                 # a link behind a link
+ln -s "$OUT" "$R/packages"
+ln -s "$OUT" "$R/.github/ISSUE_TEMPLATE"
+ln -s "$OUT" "$R/.github/workflows"
+ln -s "$OUT/.gitattributes" "$R/.gitattributes"
+ln -s "$OUT/composer.json" "$R/composer.json"
+ln -s "$OUT/ci.yml" "$R/.gitlab-ci.yml"
+ln -s "$OUT/README.md" "$R/README.md"
+ln -s "$OUT/README.md" "$R/CONTRIBUTING.md"
+silent "no text and no name from outside" "$R" 'local.secret|private|phars\.xml|workflows/ci|autoload'
+for f in .tool-versions .php-version .nvmrc rust-toolchain.toml .phive packages .github/ISSUE_TEMPLATE \
+         .gitattributes composer.json .gitlab-ci.yml; do
+    n="$(run "$R" | grep -cxF "  skipped: $f — links are not followed")" || true
+    if [ "$n" = 1 ]; then echo "  ok   $f is named once"; else echo "  FAIL $f is named $n time(s)"; fail=1; fi
+done
+# Two sections read the workflows, and each says what it left out.
+for s in "CI" "Packaging (what ships, what is a separate package)"; do
+    n="$(section_of "$R" "$s" | grep -cxF '  skipped: .github/workflows — links are not followed')" || true
+    if [ "$n" = 1 ]; then echo "  ok   the linked workflows are named once in $s"; else echo "  FAIL $s names the linked workflows $n time(s)"; fail=1; fi
+done
+silent "a skipped file is not reported as none" "$R" '^  \(none\)$|no export-ignore rules'
+R=$(newrepo)
+printf 'node 22\n' > "$R/.tool-versions"
+ln -s "$R" "$TMP/link-to-repo"
+says "--repo itself may be a link" "$TMP/link-to-repo" '^  \.tool-versions +node 22 $'
+
+echo "case 27: a file name with a newline stays on one line in each section"
+R=$(newrepo)
+NL=$'\n'"=== FORGED ==="
+mkdir -p "$R/.github/ISSUE_TEMPLATE" "$R/.github/workflows" "$R/packages/x$NL"
+printf 'see [a](b)\n' > "$R/CONTRIBUTING$NL.md"
+printf '# Build\n' > "$R/README$NL.md"
+printf 'x\n' > "$R/.github/ISSUE_TEMPLATE/a$NL.md"
+printf 'tests export-ignore\n' > "$R/packages/x$NL/.gitattributes"
+printf 'jobs: {}\n' > "$R/.github/workflows/split$NL.yml"
+silent "no forged section" "$R" '^=== FORGED'
+section_says() { # section_says <name> <repo> <section> <regex>
+    if section_of "$2" "$3" | grep -E "$4" >/dev/null; then echo "  ok   $1"; else echo "  FAIL $1: $3 does not match /$4/"; fail=1; fi
+}
+section_says "contribution docs" "$R" "Contribution docs" '^  CONTRIBUTING\\n=== FORGED ===\.md +1 lines$'
+section_says "README"            "$R" "README sections that carry rules" '^  README\\n=== FORGED ===\.md$'
+section_says "templates"         "$R" "Issue / PR templates" '^  \.github/ISSUE_TEMPLATE/a\\n=== FORGED ===\.md$'
+section_says "packaging"         "$R" "Packaging (what ships, what is a separate package)" '^  packages/x\\n=== FORGED ===/\.gitattributes +export-ignore: tests $'
+section_says "sub-split"         "$R" "Packaging (what ships, what is a separate package)" 'present: \.github/workflows/split\\n=== FORGED ===\.yml$'
+section_says "CI"                "$R" "CI" '^  \.github/workflows/split\\n=== FORGED ===\.yml$'
+
+echo "case 28: text of the repository is printable ASCII in each section"
+R=$(newrepo)
+E=$'\033[31m'
+mkdir -p "$R/.github/ISSUE_TEMPLATE" "$R/.github/workflows" "$R/.phive"
+printf 'see [a%s](b)\r\n' "$E" > "$R/CONTRIBUTING.md"
+printf '# Build %s\r\n' "$E" > "$R/README.md"
+printf 'blank_issues_enabled: false %s\r\n' "$E" > "$R/.github/ISSUE_TEMPLATE/config.yml"
+printf 'tests%s export-ignore\r\n' "$E" > "$R/.gitattributes"
+printf '<phar name="a%s" version="1"/>\n' "$E" > "$R/.phive/phars.xml"
+printf '22%s\r=== FORGED ===\n' "$E" > "$R/.nvmrc"
+printf 'jobs:\n  "a\\n=== FORGED ===\\e[31m": {}\n  lint: {uses: "o/r/.github/workflows/l.yml@main"}\n' > "$R/.github/workflows/ci.yml"
+left="$(run "$R" | LC_ALL=C tr -d '\t\n\040-\176' | LC_ALL=C sed 's/\xe2\x80\x94//g' | wc -c | tr -d ' ')"
+if [ "$left" = 0 ]; then echo "  ok   nothing but printable ASCII and the script's own dash"; else echo "  FAIL $left other byte(s) left"; fail=1; fi
+silent "no forged section"   "$R" '^=== FORGED'
+says "link in CONTRIBUTING"  "$R" '^      -> \[a\?\[31m\]\(b\)$'
+says "README heading"        "$R" '^ +1  Build \?\[31m$'
+says "template setting"      "$R" '^    blank_issues_enabled: false \?\[31m$'
+says "export rule"           "$R" 'export-ignore: tests\?\[31m $'
+says "pinned phar"           "$R" 'name="a\?\[31m" version="1"$'
+says "version file"          "$R" '^  \.nvmrc +22\?\[31m=== FORGED === $'
+if command -v yq >/dev/null 2>&1; then
+    says "job name with a newline" "$R" '^    a\\n=== FORGED ===.*31m -> inline$'
+    says "an ordinary job"         "$R" '^    lint -> o/r/\.github/workflows/l\.yml@main$'
+fi
+
 if [ "$fail" -eq 0 ]; then
     echo "all pass"
 else

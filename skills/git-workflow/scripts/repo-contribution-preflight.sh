@@ -27,9 +27,10 @@
 #
 #   --repo <dir>      repository to inspect (default: current directory)
 #   --section <name>  one of: ai-policy, docs, templates, packaging, ci, tools
-#                     (docs includes ai-policy). In a repository you do not
-#                     trust use ai-policy only: the other sections follow
-#                     links out of the checkout and print text unescaped
+#                     (docs includes ai-policy)
+#
+# The repository may be a stranger's: no link in it is followed, and of its
+# names and text only printable ASCII is shown.
 #
 # Exit status is 0 whenever the repository could be read. Absence of a file is a
 # finding, not an error — "no CONTRIBUTING" is the answer to the question asked.
@@ -87,13 +88,13 @@ cd "$REPO" || { echo "cannot enter $REPO" >&2; exit 2; }
 git rev-parse --git-dir >/dev/null 2>&1 || { echo "not a git repository: $REPO" >&2; exit 2; }
 
 want() { [ "$SECTION" = "all" ] || [ "$SECTION" = "$1" ]; }
-head_() { printf '\n=== %s ===\n' "$1"; }
+head_() { SKIPPED=$'\n'; printf '\n=== %s ===\n' "$1"; }
 none()  { printf '  (none)\n'; }
 owner_defaults() { # the query for the files GitHub serves from the owner's .github
     local owner
     owner=$(git remote get-url origin 2>/dev/null \
             | sed -E 's#^[^:]*://[^/]+/##; s#^[^:]*:##; s#/.*$##')
-    printf '    -> gh api repos/%s/.github/contents --jq ".[].name"\n' "${owner:-<owner>}"
+    printf '    -> gh api repos/%s/.github/contents --jq ".[].name"\n' "$(plain_name "${owner:-<owner>}")"
 }
 
 # --- A policy about AI-generated content ------------------------------------
@@ -208,14 +209,34 @@ plain_text() { LC_ALL=C tr -d '\r' | printable; }
 # A name can hold a newline and imitate a line of this report.
 plain_name() { printf '%s' "${1//$'\n'/\\n}" | printable; }
 
-# has_link <root> <path>: the path or one of its parent directories is a link.
-# git lists a tracked file also when its directory in the checkout is a link.
+# has_link <root> <path>: the path or one of its parent directories is a link;
+# LINK is the outermost one. git lists a tracked file also when its directory in
+# the checkout is a link.
 has_link() {
     local p="$2"
+    LINK=""
     while :; do
-        [ ! -L "$1/$p" ] || return 0
-        case "$p" in */*) p="${p%/*}" ;; *) return 1 ;; esac
+        [ ! -L "$1/$p" ] || LINK="$p"
+        case "$p" in */*) p="${p%/*}" ;; *) break ;; esac
     done
+    [ -n "$LINK" ]
+}
+
+# own_file <path>: a regular file of the repository, not a link or below one.
+# A link is named once per section, by the link and not by what it leads to: a glob through
+# a linked directory lists the names of files outside. It sets found, because
+# "none" would be wrong for a section that skipped something. The two sections
+# that search with find -type f never see a link; the policy section, which runs
+# with them, names a linked README or CONTRIBUTING.
+own_file() {
+    if has_link . "${1#./}"; then
+        found=1
+        [ "${SKIPPED#*$'\n'"$LINK"$'\n'}" = "$SKIPPED" ] || return 1
+        SKIPPED="$SKIPPED$LINK"$'\n'
+        printf '  skipped: %s — links are not followed\n' "$(plain_name "$LINK")"
+        return 1
+    fi
+    [ -f "$1" ]
 }
 
 # camel_ai <name>: "AI" inside a name like AIToolPolicy, but not in EMAIL. By
@@ -307,8 +328,8 @@ if want docs; then
     # CODE_OF_CONDUCT) because each can carry a rule that decides whether a
     # contribution is accepted, and each is served from .github/ or docs/ just
     # as often as from the root.
-    while IFS= read -r f; do
-        [ -f "$f" ] || continue
+    while IFS= read -r -d '' f; do
+        own_file "$f" || continue
         # The name globs are deliberately broad, so the extension decides. Without
         # this, -iname SECURITY* claims .github/workflows/security.yml as a
         # community-health document -- found by running the section against this
@@ -320,10 +341,10 @@ if want docs; then
             *) ;;
         esac
         found=1
-        printf '  %-34s %s lines\n' "${f#./}" "$(grep -c "" "$f")"
+        printf '  %-34s %s lines\n' "$(plain_name "${f#./}")" "$(grep -c "" "$f")"
         # A short CONTRIBUTING is usually a signpost: surface what it points at.
         # shellcheck disable=SC2016  # backticks and $ are regex syntax here, not shell
-        links=$(grep -oE '\[[^]]+\]\([^)]+\)|<https?://[^>]+>|`[^`]+\.(md|rst)`' "$f" 2>/dev/null)
+        links=$(grep -oE '\[[^]]+\]\([^)]+\)|<https?://[^>]+>|`[^`]+\.(md|rst)`' < <(plain_text < "$f"))
         [ -n "$links" ] || continue
         printf '%s\n' "$links" | head -8 | sed 's/^/      -> /'
         n=$(printf '%s\n' "$links" | grep -c "")
@@ -334,7 +355,7 @@ if want docs; then
                   -type f \( -iname 'CONTRIBUTING*' -o -iname 'CODE_OF_CONDUCT*' \
                              -o -iname 'SUPPORT*'    -o -iname 'GOVERNANCE*' \
                              -o -iname 'SECURITY*'   -o -iname 'AGENTS.md' \
-                             -o -iname 'CLAUDE.md' \) -print 2>/dev/null | sort)
+                             -o -iname 'CLAUDE.md' \) -print0 2>/dev/null | sort -z)
     if [ "$found" = 0 ]; then
         # Deliberately not "(none)". GitHub serves CONTRIBUTING, CODE_OF_CONDUCT,
         # SUPPORT, SECURITY and both template kinds from the OWNER's .github
@@ -351,13 +372,13 @@ fi
 if want docs; then
     head_ "README sections that carry rules"
     found=0
-    while IFS= read -r f; do
-        [ -f "$f" ] || continue
+    while IFS= read -r -d '' f; do
+        own_file "$f" || continue
         # Fence-aware on purpose: a heading regex is blind to code blocks, and a
         # README demonstrating `## Contributing` inside a fenced example would
         # otherwise be reported as having that section. Handles ATX (#) and the
         # underline form used by RST and setext Markdown.
-        hits=$(awk '
+        hits=$(plain_text < "$f" | awk '
             function rulebearing(h) {
                 return tolower(h) ~ /contribut|pull request|merge request|code of conduct|commit|sign|coding|style|standard|develop|hacking|test|build|releas|governance|support|securit|licen[cs]e|getting started|setup|workflow|branch|patch/
             }
@@ -379,14 +400,14 @@ if want docs; then
                 prev = $0; next
             }
             { prev = $0 }
-        ' "$f")
+        ')
         [ -n "$hits" ] || continue
         found=1
-        printf '  %s\n' "${f#./}"
+        printf '  %s\n' "$(plain_name "${f#./}")"
         printf '%s\n' "$hits"
     done < <(find . -maxdepth 2 \
                   \( -path ./.git -o -path ./node_modules -o -path ./vendor \) -prune -o \
-                  -type f -iname 'README*' -print 2>/dev/null | sort)
+                  -type f -iname 'README*' -print0 2>/dev/null | sort -z)
     if [ "$found" = 0 ]; then
         printf '  no rule-bearing headings in the README\n'
         printf '    -> absence of a heading is not absence of a rule: a short README\n'
@@ -399,11 +420,11 @@ if want templates; then
     head_ "Issue / PR templates"
     found=0
     for f in .github/ISSUE_TEMPLATE/config.yml .github/ISSUE_TEMPLATE/config.yaml; do
-        [ -f "$f" ] || continue
+        own_file "$f" || continue
         found=1
         printf '  %s\n' "$f"
         # blank_issues_enabled: false means a template is mandatory.
-        grep -E 'blank_issues_enabled' "$f" | sed 's/^/    /'
+        plain_text < "$f" | grep -E 'blank_issues_enabled' | sed 's/^/    /'
     done
     # PULL_REQUEST_TEMPLATE has a DIRECTORY form for multiple templates, and
     # both template kinds are also honoured at the root and under docs/ — a
@@ -417,10 +438,10 @@ if want templates; then
              docs/pull_request_template.md \
              .gitlab/issue_templates/* \
              .gitlab/merge_request_templates/*; do
-        [ -f "$f" ] || continue
+        own_file "$f" || continue
         case "$f" in */config.y*ml) continue ;; esac
         found=1
-        printf '  %s\n' "$f"
+        printf '  %s\n' "$(plain_name "$f")"
     done
     [ "$found" = 1 ] || none
 fi
@@ -431,19 +452,19 @@ if want packaging; then
 
     # export-ignore decides whether tests/docs exist in the published artifact.
     found=0
-    while IFS= read -r f; do
-        [ -f "$f" ] || continue
-        ignored=$(grep -E 'export-ignore' "$f" | awk '{print $1}' | tr '\n' ' ')
+    for f in .gitattributes packages/*/.gitattributes */.gitattributes; do
+        own_file "$f" || continue
+        ignored=$(plain_text < "$f" | grep -E 'export-ignore' | awk '{print $1}' | tr '\n' ' ')
         [ -n "$ignored" ] || continue
         found=1
-        printf '  %-44s export-ignore: %s\n' "$f" "$ignored"
-    done < <(printf '%s\n' .gitattributes packages/*/.gitattributes */.gitattributes 2>/dev/null)
+        printf '  %-44s export-ignore: %s\n' "$(plain_name "$f")" "$ignored"
+    done
     [ "$found" = 1 ] || printf '  no export-ignore rules\n'
 
     # Sub-splitting makes per-package metadata load-bearing rather than cosmetic.
     splits=""
     for f in .github/workflows/*split*; do
-        [ -f "$f" ] && splits="$splits $f"
+        own_file "$f" && splits="$splits $(plain_name "$f")"
     done
     if [ -n "$splits" ]; then
         printf '  sub-split workflow present:%s\n' "$splits"
@@ -451,7 +472,7 @@ if want packaging; then
     fi
 
     # An empty production autoload at the root makes root-level checks blind.
-    if [ -f composer.json ] && command -v jq >/dev/null 2>&1; then
+    if own_file composer.json && command -v jq >/dev/null 2>&1; then
         root_autoload=$(jq -r 'if (.autoload | type) == "object" then "present" else "ABSENT" end' composer.json)
         printf '  root composer.json production autoload: %s\n' "$root_autoload"
         [ "$root_autoload" = "ABSENT" ] && \
@@ -464,15 +485,17 @@ if want ci; then
     head_ "CI"
     found=0
     for f in .github/workflows/*.y*ml .gitlab-ci.yml Jenkinsfile .concourse/*.y*ml; do
-        [ -f "$f" ] || continue
+        own_file "$f" || continue
         found=1
-        printf '  %s\n' "$f"
+        printf '  %s\n' "$(plain_name "$f")"
         if command -v yq >/dev/null 2>&1; then
             case "$f" in
               *.yml|*.yaml)
                 # `//` not an if-expression: the go-yq lexer rejects inline `if` here.
-                yq -r '(.jobs // {}) | to_entries[] | "    " + .key + " -> " + (.value.uses // "inline")' \
-                    "$f" 2>/dev/null | head -12
+                # @json keeps a job name with a newline on one line; the quotes
+                # around the line go again.
+                yq -r '(.jobs // {}) | to_entries[] | ("    " + .key + " -> " + (.value.uses // "inline")) | @json' \
+                    "$f" 2>/dev/null | head -12 | sed 's/^"//; s/"$//' | printable
                 ;;
             esac
         fi
@@ -486,18 +509,19 @@ fi
 if want tools; then
     head_ "Pinned tools"
     found=0
-    if [ -f .phive/phars.xml ]; then
+    if own_file .phive/phars.xml; then
         found=1
         printf '  .phive/phars.xml\n'
-        grep -oE 'name="[^"]+" version="[^"]+"( installed="[^"]+")?' .phive/phars.xml \
+        plain_text < .phive/phars.xml \
+            | grep -oE 'name="[^"]+" version="[^"]+"( installed="[^"]+")?' \
             | sed 's/^/    /'
         printf '    -> a pinned analyser can be older than the code it parses; an abort\n'
         printf '       can print nothing and read exactly like a clean run\n'
     fi
     for f in .tool-versions .php-version .nvmrc rust-toolchain.toml; do
-        [ -f "$f" ] || continue
+        own_file "$f" || continue
         found=1
-        printf '  %-24s %s\n' "$f" "$(tr '\n' ' ' < "$f")"
+        printf '  %-24s %s\n' "$f" "$(plain_text < "$f" | tr '\n' ' ')"
     done
     [ "$found" = 1 ] || none
 fi
