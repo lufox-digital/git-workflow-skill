@@ -53,18 +53,22 @@ head -n "\$i" "$STUB_DIR/seq" | tail -n 1
 STUB
 cat > "$STUB_DIR/gh" <<STUB
 #!/usr/bin/env bash
-if [ "\$1 \$2" = "pr merge" ]; then printf '%s\n' "\$*" >> "$STUB_DIR/merge.log"; exit 0; fi
+if [ "\$1 \$2" = "pr merge" ]; then printf '%s\n' "\$*" >> "$STUB_DIR/merge.log"; exit "\${MERGE_RC:-0}"; fi
 if [ "\$1 \$2" = "pr list" ]; then exit 0; fi
 if [ "\$1 \$2" = "pr comment" ]; then printf '%s\n' "\$*" >> "$STUB_DIR/comment.log"; exit 0; fi
 if [ "\$1 \$2" = "api user" ]; then echo me; exit 0; fi
-echo '{"data":{"repository":{"pullRequest":{"state":"MERGED","isInMergeQueue":false,"autoMergeRequest":null}}}}'
+# Outcome reads: queued for the first QUEUED_READS of them, then merged at MERGED_AT.
+n=\$(( \$(cat "$STUB_DIR/reads" 2>/dev/null || echo 0) + 1 )); echo "\$n" > "$STUB_DIR/reads"
+state=MERGED; inq=false
+if [ "\$n" -le "\${QUEUED_READS:-0}" ]; then state=OPEN; inq=true; fi
+printf '{"data":{"repository":{"pullRequest":{"state":"%s","headRefOid":"%s","isInMergeQueue":%s,"autoMergeRequest":null}}}}\n' "\$state" "\${MERGED_AT:-$H1}" "\$inq"
 STUB
 printf '#!/usr/bin/env bash\nexit 0\n' > "$STUB_DIR/sleep"
 chmod +x "$STUB_DIR/pr-status.sh" "$STUB_DIR/gh" "$STUB_DIR/sleep"
 
 run() { # run [args] -> sets OUT, RC
     : > "$STUB_DIR/merge.log"; : > "$STUB_DIR/comment.log"
-    echo 0 > "$STUB_DIR/count"
+    echo 0 > "$STUB_DIR/count"; echo 0 > "$STUB_DIR/reads"
     RC=0
     OUT=$(PATH="$STUB_DIR:$PATH" timeout 20 bash "$STUB_DIR/pr-merge.sh" -R o/r 7 "$@" 2>&1) || RC=$?
 }
@@ -115,6 +119,30 @@ echo "case 7: merged by somebody else at another head is no success"
 run --match-head $H1 --wait
 check "exit 2" "2" "$RC"
 says "state named" "the head is $H2 (state MERGED)" "$OUT"
+
+echo "case 8: the merge call fails, and the pull request was merged at another head"
+st merge $H1 > "$STUB_DIR/seq"
+MERGE_RC=1 MERGED_AT=$H2 run --match-head $H1
+check "exit 2" "2" "$RC"
+says "merged head named" "reads as merged, but at head $H2" "$OUT"
+MERGE_RC=1 MERGED_AT=$H1 run --match-head $H1
+check "the named head is still recovered as merged" "0" "$RC"
+
+echo "case 9: the merge call succeeds, and the read after it shows another head"
+MERGED_AT=$H2 run --match-head $H1
+check "exit 2" "2" "$RC"
+says "merged head named" "reads as merged, but at head $H2" "$OUT"
+
+echo "case 10: the queue merged another head while --wait stayed"
+QUEUED_READS=2 MERGED_AT=$H2 run --match-head $H1 --wait
+check "exit 2" "2" "$RC"
+says "merged head named" "reads as merged, but at head $H2" "$OUT"
+QUEUED_READS=2 MERGED_AT=$H1 run --match-head $H1 --wait
+check "the named head merges out of the queue" "0" "$RC"
+
+echo "case 11: without the flag the merged head is not compared"
+MERGED_AT=$H2 run
+check "exit 0" "0" "$RC"
 
 if [ "$fail" -eq 0 ]; then
     echo "all pass"

@@ -475,10 +475,21 @@ outcome() {
   query($owner:String!,$name:String!,$pr:Int!){
     repository(owner:$owner,name:$name){
       pullRequest(number:$pr){
-        state isInMergeQueue autoMergeRequest{ enabledBy{ login } }
+        state headRefOid isInMergeQueue autoMergeRequest{ enabledBy{ login } }
       }
     }
   }' 2>/dev/null
+}
+
+# --match-head on a pull request that an outcome read reports as merged: another
+# commit can have been pushed and merged since the last gate read, and that is no
+# success for this caller.
+merged_head_check() { # merged_head_check <outcome JSON>
+  local json="$1" now
+  [[ -n "$MATCH_HEAD" ]] || return 0
+  now=$(jq -r '.data.repository.pullRequest.headRefOid // ""' <<<"$json" 2>/dev/null)
+  [[ "$now" == "$MATCH_HEAD" ]] \
+    || die "$REPO#$PR reads as merged, but at head ${now:-unknown}, while --match-head names $MATCH_HEAD. Nobody checked the merged head here: review it."
 }
 
 # --wait spends one budget across both waits below — for the gate to open and
@@ -530,6 +541,7 @@ wait_in_queue() {
 $f
 EOF
       if [ "$state" = "MERGED" ]; then
+        merged_head_check "$q"
         printf 'pr-merge: %s#%s merged (%s)\n' "$REPO" "$PR" "$label"
         exit 0
       fi
@@ -1140,6 +1152,7 @@ if [ "$RC" -ne 0 ]; then
     GOT=$(printf '%s' "$Q" | jq -r '.data.repository.pullRequest.state // empty' 2>/dev/null)
   fi
   if [ "$GOT" = "MERGED" ]; then
+    merged_head_check "$Q"
     printf 'pr-merge: %s#%s merged (%s)\n' "$REPO" "$PR" "$METHOD"
     printf 'pr-merge: note: gh pr merge exited %s with "%s", but the PR reads back as merged\n' \
       "$RC" "$(printf '%s' "$OUT" | tr '\n' ' ')" >&2
@@ -1174,7 +1187,10 @@ while :; do
 $F
 EOF
     PROBED=1
-    [ "$STATE" = "MERGED" ] && break
+    if [[ "$STATE" == "MERGED" ]]; then
+      merged_head_check "$Q"
+      break
+    fi
     # Keyed on what the PR reports, not on the repo-level QUEUE flag: an entry
     # that exists is an entry, whatever the configuration said a moment ago.
     [ "$INQ" = "true" ] && break
