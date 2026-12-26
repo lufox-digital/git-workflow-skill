@@ -73,6 +73,14 @@ if os.environ.get("RED_EXTRA", "0") == "1":
     checks.append({"__typename": "CheckRun", "name": "codecov/project",
                    "conclusion": "FAILURE", "status": "COMPLETED",
                    "detailsUrl": "u", "startedAt": "2026-01-01T00:00:00Z"})
+if os.environ.get("PENDING_EXTRA", "0") == "1":
+    checks.append({"__typename": "CheckRun", "name": "tests (8.5)",
+                   "conclusion": None, "status": "IN_PROGRESS",
+                   "detailsUrl": "u", "startedAt": "2026-01-01T00:00:00Z"})
+if os.environ.get("RED_OTHER", "0") == "1":
+    checks.append({"__typename": "CheckRun", "name": "lint",
+                   "conclusion": "FAILURE", "status": "COMPLETED",
+                   "detailsUrl": "u", "startedAt": "2026-01-01T00:00:00Z"})
 json.dump({"data": {"repository": {
     "nameWithOwner": "o/r",
     "mergeCommitAllowed": True, "rebaseMergeAllowed": False, "squashMergeAllowed": False,
@@ -114,6 +122,20 @@ GATE_STATUS=SUCCESS RED_EXTRA=1 make_stub
 out=$(status)
 check_contains "returns triage-ci"        '"action": "triage-ci"' "$out"
 check_contains "names the failing check"  "codecov/project" "$out"
+
+echo "case: required concluded, codecov red while a test job runs -> wait"
+GATE_STATUS=SUCCESS RED_EXTRA=1 PENDING_EXTRA=1 make_stub
+out=$(status)
+check_absent   "no triage-ci"                '"action": "triage-ci"' "$out"
+check_contains "waits"                       '"action": "wait"' "$out"
+check_contains "names the red codecov row"   "codecov/project red until every upload is there" "$out"
+check_absent   "does not claim a clean head" "nothing has failed" "$out"
+
+echo "case: another red check beside it while a test job runs -> triage-ci"
+GATE_STATUS=SUCCESS RED_EXTRA=1 RED_OTHER=1 PENDING_EXTRA=1 make_stub
+out=$(status)
+check_contains "returns triage-ci"      '"action": "triage-ci"' "$out"
+check_contains "names the other check"  "lint" "$out"
 
 echo "case: a red REQUIRED check still returns at once"
 GATE_STATUS=FAILURE RED_EXTRA=0 make_stub

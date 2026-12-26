@@ -1063,7 +1063,13 @@
          # running, a red non-required check is information: it cannot be what
          # keeps the gate shut yet, and returning an action here ends a --watch
          # that has nothing to act on. The wait branch below names it instead.
-         elif (($s.checks.failing_other|length) > 0 and ($s.checks.pending_required|length) == 0) then
+         # The same for a red codecov context while any check still runs: Codecov
+         # judges after each upload, so it is red until the last test job has
+         # delivered (t3x-contexts_geolocation#100: red with 13 checks open,
+         # green at the end).
+         elif ($s.checks.pending_required|length) == 0
+              and ([$s.checks.failing_other[]
+                    | select($s.checks.pending == 0 or (startswith("codecov/") | not))] | length) > 0 then
            {action:"triage-ci", why:("non-required check(s) failing: \($s.checks.failing_other|join(", ")) — not merge-blocking on their own"
                                      + (if ($s.checks.failing_required|length) > 0
                                         then "; required not-started row(s) keep the gate shut"
@@ -1649,7 +1655,10 @@
            # not exist — nothing here has failed yet.
            {action:"wait",
             why:("UNSTABLE while \($s.checks.pending) non-required check(s) have not finished"
-                 + " (\($s.checks.running) running, \($s.checks.queued) queued) — nothing has failed")}
+                 + " (\($s.checks.running) running, \($s.checks.queued) queued) — "
+                 + (if ($s.checks.failing_other|length) > 0
+                    then "\($s.checks.failing_other|join(", ")) red until every upload is there"
+                    else "nothing has failed" end))}
          # The same while the only red rows are not-started ones whose run is
          # still going: nothing to triage yet, the note says what to re-run.
          elif ($s.mergeState == "UNSTABLE" and ($s.checks.not_started_busy_runs|length) > 0) then
@@ -1681,7 +1690,9 @@
                     else " and no workflow run on this head is held as action_required" end)
                  + ". The cause is NOT determined")}
          elif $s.checks.pending > 0 then
-           {action:"wait", why:"\($s.checks.pending) check(s) still running (none of them required)"}
+           {action:"wait", why:("\($s.checks.pending) check(s) still running (none of them required)"
+                                + (if ($s.checks.failing_other|length) > 0
+                                   then "; \($s.checks.failing_other|join(", ")) red until every upload is there" else "" end))}
          # A not-started row whose run is still going, with no visible pending
          # row to wait on (the busy job lies beyond the 100 rollup contexts,
          # or only the check suite says so): still running, so wait here,

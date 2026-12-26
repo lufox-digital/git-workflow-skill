@@ -2581,7 +2581,7 @@ on:
 
 **Diagnose it by absence, not by the red.** There is no failing check to find. Compare the auto-approve job's runs against the PR's events: if it ran once at `opened` and skipped, and no run exists for the ready transition, this is the cause — not the Copilot review quota, which is usually also true at that moment and is not why the PR is stuck.
 
-**The opposite face: a workflow that does fire on `ready_for_review` but skips a job there.** The transition then starts a *second* run of the same workflow on the same head, and a required context produced by a job that run skips is reported only by the older run. GitHub shows it as "Expected — Waiting for status to be reported" and keeps the PR `BLOCKED`, although a green check run of that name sits on the commit. Observed on netresearch/t3x-nr-image-optimize#207: `Checks` ran as #212 (with `security / Composer Audit`) and as #213 for `ready_for_review`, where the calling job had `if: github.event.action != 'ready_for_review'`. Re-running the job inside #212 did not clear the block; removing the context from the ruleset did. That GitHub evaluates the newest run of the workflow is an inference from this, not documented behaviour. `pr-status.sh` reports the state as `fix-required-context` and names both runs. Require a check every run of the workflow reports (an aggregate gate job) instead of a job that is skipped on some events.
+**The opposite face: a workflow that does fire on `ready_for_review` but skips a job there.** The transition then starts a *second* run of the same workflow on the same head, and a required context produced by a job that run skips is reported only by the older run. GitHub shows it as "Expected — Waiting for status to be reported" and keeps the PR `BLOCKED`, although a green check run of that name sits on the commit. Observed on netresearch/t3x-nr-image-optimize#207: `Checks` ran as #212 (with `security / Composer Audit`) and as #213 for `ready_for_review`, where the calling job had `if: github.event.action != 'ready_for_review'`. Re-running the job inside #212 did not clear the block; removing the context from the ruleset did. That GitHub evaluates the newest run of the workflow is an inference from this, not documented behaviour. `pr-status.sh` reports the state as `fix-required-context` and names both runs. Require a check every run of the workflow reports (an aggregate gate job) instead of a job that is skipped on some events. The second run also repeats every job for a commit that already has a result: in 26 TYPO3 repositories 139 of 626 runs in ten days, 13 to 14 jobs each. Where only an auto-approval needs `ready_for_review`, put that job into a workflow file of its own and leave the type out of the others; first check that no job there is skipped for drafts (lufox-digital/.github#714).
 
 **The PR that adds the trigger does not deadlock itself.** It is tempting to conclude that opening such a fix as a draft is a trap, since lifting the draft would need the trigger the PR is still adding. For `pull_request` it is not: GitHub reads the workflow file from the **PR's merge ref**, so the `on:` block — `types:` included — comes from the branch under review and is already in force on that PR. Verified on two PRs that *introduced* their own workflow (`netresearch/ofelia#442`, `netresearch/git-workflow-skill#156`): both show a run of the new workflow at their own head SHA with `event=pull_request`.
 
@@ -3605,7 +3605,11 @@ required checks do not report within `check_response_timeout_minutes`. The REST
 docs state no default for that parameter — read the configured value from the
 ruleset (the query below shows it; the two netresearch repos checked run 30
 and 60 minutes).
-That clock starts at enqueue and covers the wait for a *runner*, not just
+That clock starts when GitHub builds the entry, which is when its
+`merge_group` runs are created, not at enqueue: an entry behind
+`max_entries_to_build` waits without using it up. netresearch/t3x-nr-mcp-agent#414
+merged 225 minutes after it was enqueued under a limit of 180, 160 minutes after
+its runs were created (2026-12-24). It covers the wait for a *runner*, not just
 the run: with the pool saturated, the jobs sit in `queued` with no runner and
 the entry is discarded having executed nothing.
 
