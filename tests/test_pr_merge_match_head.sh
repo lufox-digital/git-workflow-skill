@@ -183,6 +183,14 @@ QUEUED_READS=2 MERGED_AT=$H2 run --wait
 check "exit 2" "2" "$RC"
 says "merged head named" "reads as merged, but at head $H2, while --wait started on $H1" "$OUT"
 
+echo "case 18: a stale first read of a queued pull request is bound to the queued head"
+st wait $H1 | sed 's/"next":{/"queue_entry":{"position":1},"next":{"stale_head":true,/' > "$STUB_DIR/seq"
+QUEUED_READS=2 MERGED_AT=$H2 run --wait
+check "exit 2" "2" "$RC"
+says "merged head named" "reads as merged, but at head $H2, while --wait started on $H1" "$OUT"
+QUEUED_READS=2 MERGED_AT=$H1 run --wait
+check "the queued head merges" "0" "$RC"
+
 if [ "$fail" -eq 0 ]; then
     echo "all pass"
 else

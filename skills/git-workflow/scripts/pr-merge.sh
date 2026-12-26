@@ -121,7 +121,9 @@
 # out.
 # 2 an error — usage, lookup, the merge call itself failed, or it exited 0
 # while nothing merged and nothing entered the queue; a merge that would close
-# stacked pull requests (see --retarget-stacked); with --wait also: the last
+# stacked pull requests (see --retarget-stacked); with --match-head or --wait
+# also: the head is not the one the call is bound to, or the PR merged at
+# another head; with --wait also: the last
 # read of the gate or of the PR failed when --max-wait ran out; with
 # --request-coderabbit also: the comment read before posting the review
 # request, or the post itself, failed (never retried; a failed read while
@@ -313,10 +315,11 @@ match_head_check() {
 # decided to merge, so it is named from then on as if by --match-head. A push
 # during the wait would otherwise be merged unreviewed as soon as the gate opens
 # for it. Not on a stale read: right after a push GitHub can still show the old
-# head, and the wait is for the new one.
+# head, and the wait is for the new one. A queued pull request is bound all the
+# same: the queue merges the head that this read shows.
 bind_wait_head() {
   [[ "$WAIT" == "1" && "$DRY" != "1" && -z "$MATCH_HEAD" ]] || return 0
-  [[ "$(jq -r '.next.stale_head // false' <<<"$STATUS")" != "true" ]] || return 0
+  [[ "$INQUEUE" == "true" || "$(jq -r '.next.stale_head // false' <<<"$STATUS")" != "true" ]] || return 0
   MATCH_HEAD=$(jq -r '.headOid // ""' <<<"$STATUS")
   MATCH_SAYS="--wait started on"
 }
@@ -649,8 +652,10 @@ EOF
 # waiting is attested as on the first read (once per call) when its reason is
 # one the flag accepts, the caller is the PR's human author, and the head is
 # still the head the call started on (START_HEAD). An attestation is never
-# minted mid-wait for a head the operator may not have seen: on a new head the
-# call ends with exit 1 and says to run the same command again.
+# minted mid-wait for a head the operator may not have seen: a new head
+# ends the call with exit 2 (match_head_check). Only after a stale first read,
+# which binds nothing, does the call go on to the pushed head; there it ends with
+# exit 1 and says to run the same command again.
 #
 # A dry run waits for nothing: it reports what the gate answers now.
 #
@@ -959,8 +964,8 @@ if [ "$ACTION" != "merge" ]; then
   printf 'pr-merge: not merging %s#%s — %s: %s\n' "$REPO" "$PR" "$ACTION" "$WHY" >&2
   # The advice in WHY says to use --self-reviewed, which reads as if the flag
   # were missing. Under --wait it attests mid-wait only on the head the call
-  # started on (see above), so a request-review that appeared on a new head
-  # needs the same command again. Only where a re-run can attest: a reason
+  # started on (see above), so a request-review that appeared on a pushed
+  # head after a stale first read needs the same command again. Only where a re-run can attest: a reason
   # --self-reviewed accepts, and a caller who is the PR's human author (the
   # checks above refuse the rest).
   rerun_advice
