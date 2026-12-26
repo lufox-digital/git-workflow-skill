@@ -316,6 +316,20 @@ lacks "--wait on a named pull request, another push after it: no merge" "$MERGE_
 reset; gate graphql.next "$PUSHED" COMPLETED
 run "$CLONE" pr-merge.sh --wait --interval 1 --max-wait 5
 holds "--wait: merges once GitHub shows the pushed head" "pr merge 7 --repo o/r --merge --match-head-commit $PUSHED" "$calls"
+# From the second git ls-remote on, the call fails, so the reads lack stale_head.
+cat > "$WORK/bin/git" <<STUB
+#!/usr/bin/env bash
+if [ "\$1" = ls-remote ]; then [ ! -f "$WORK/asked" ] || exit 128; : > "$WORK/asked"; fi
+PATH="\${PATH#"$WORK/bin:"}" exec git "\$@"
+STUB
+chmod +x "$WORK/bin/git"
+reset
+run "$CLONE" pr-merge.sh --wait --interval 1 --max-wait 2
+rm "$WORK/bin/git"
+check "git ls-remote fails during --wait: exit" 1 "$rc"
+holds "git ls-remote fails during --wait: waits for the pushed head" "GitHub still shows ${HEAD_OID:0:8}, the head before the push of ${PUSHED:0:8}" "$err$out"
+holds "git ls-remote fails during --wait: says what helps when the push was lost" "re-stamp the commit and push again" "$err$out"
+lacks "git ls-remote fails during --wait: no merge" "$MERGE_CALL" "$calls"
 reset; jq '.data.repository.pullRequest |= (.isInMergeQueue = true | .mergeQueueEntry = {state: "QUEUED", position: 1, estimatedTimeToMerge: null, enqueuedAt: "2026-12-10T00:30:00Z", headCommit: null})' "$WORK/graphql.json" > "$WORK/g.tmp" && mv "$WORK/g.tmp" "$WORK/graphql.json"
 run "$CLONE" pr-merge.sh --wait --interval 1 --max-wait 2
 check "the old head is in the merge queue: exit" 2 "$rc"

@@ -298,6 +298,10 @@ unnamed_check() {
     return 0
   fi
   want=$(jq -r '.headOid // ""' <<<"$STATUS")
+  # The same state, read without stale_head (a failed git ls-remote).
+  if [[ "$INQUEUE" != "true" && -n "$STALE_FROM" && "$want" == "$STALE_FROM" ]]; then
+    return 0
+  fi
   [[ -n "$want" && "$want" == "$LOCAL_HEAD" ]] \
     || die "not merging $REPO#$PR: no pull request was named, and the local HEAD ${LOCAL_HEAD:0:8} at the start of this call is not its head commit ${want:0:8}. Push or pull if needed and run this again, or name it: pr-merge.sh -R $REPO $PR"
 }
@@ -316,7 +320,7 @@ match_head_check() {
   # answer of the gate is about the replaced commit then: wait, post nothing.
   if [[ -n "$STALE_FROM" && "$now" == "$STALE_FROM" && "$PRSTATE" == "OPEN" ]]; then
     ACTION="wait"
-    WHY="GitHub still shows ${now:0:8}, the head before the push of ${MATCH_HEAD:0:8}"
+    WHY="GitHub still shows ${now:0:8}, the head before the push of ${MATCH_HEAD:0:8}. If it stays there and no workflow run exists for ${MATCH_HEAD:0:8}, the push event was lost: re-stamp the commit and push again"
     return 0
   fi
   die "not merging $REPO#$PR: $MATCH_SAYS $MATCH_HEAD, but the head is ${now:-unknown} (state $PRSTATE). Review that head first."
