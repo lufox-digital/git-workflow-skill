@@ -114,7 +114,7 @@ reset() {
     rm -f "$STUB_DIR"/status*.json "$STUB_DIR"/*.fail "$STUB_DIR/json.log" \
           "$STUB_DIR/sleep.log" "$STUB_DIR/posts.log" "$STUB_DIR/posted_at.log" "$STUB_DIR/posted_epoch.log" "$STUB_DIR/comments.json" "$STUB_DIR/reply" "$STUB_DIR/creads.log" "$STUB_DIR/comments.slow"
     : > "$STUB_DIR/calls.log"
-    printf '%s\n' '{"data":{"repository":{"pullRequest":{"state":"MERGED","isInMergeQueue":false,"autoMergeRequest":null}}}}' \
+    printf '%s\n' '{"data":{"repository":{"pullRequest":{"state":"MERGED","headRefOid":"499b3ea8deadbeef0000000000000000000000ff","isInMergeQueue":false,"autoMergeRequest":null}}}}' \
       > "$STUB_DIR/graphql.json"
 }
 

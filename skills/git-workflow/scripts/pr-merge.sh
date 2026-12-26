@@ -77,6 +77,10 @@
 #                                     #   merged or left the queue, also for an
 #                                     #   entry that was queued before this
 #                                     #   call (it is not enqueued again).
+#                                     # The head of the first read is bound as
+#                                     # with --match-head: a push while
+#                                     # the gate is waited for ends the call
+#                                     # (exit 2).
 #                                     # With --dry-run nothing is waited for.
 #   pr-merge.sh -R owner/repo 123 --wait --request-coderabbit
 #                                     # also wait out a CodeRabbit rate limit:
@@ -107,7 +111,8 @@
 # as for pr-status.sh (PR_STATUS_NO_AGENT_ATTRIBUTION, see its --help).
 #
 # Exit codes: 0 merged (or queued) AND confirmed by reading the PR back.
-# With --wait, 0 also when the PR merged while the gate was being waited for.
+# With --wait, 0 also when the PR merged at the head of the first read while the
+# gate was being waited for.
 # 1 the gate is shut and nothing was attempted, the pull request is a draft
 # (reported at the first read that shows it, also with --wait); with --wait also: the gate
 # turned to a step that is not a waiting one (request-review once the checks
@@ -160,7 +165,7 @@ skill_version() {
 }
 
 REPO=""; PR=""; DRY=0; SELF_REVIEWED=0; RETARGET=0; WAIT=0; REQUEST_CR=0; ACCEPT_STEP_FAILURES=0
-MATCH_HEAD=""
+MATCH_HEAD=""; MATCH_SAYS="--match-head names"
 WAIT_INTERVAL=20; WAIT_MAX=3600; WAIT_TUNED=0
 # One read during --wait may take at most this long (the bound pr-status.sh
 # puts on its own rate-limit lookup).
@@ -301,7 +306,19 @@ match_head_check() {
   [[ -n "$MATCH_HEAD" ]] || return 0
   now=$(jq -r '.headOid // ""' <<<"$STATUS")
   [[ "$now" == "$MATCH_HEAD" ]] \
-    || die "not merging $REPO#$PR: --match-head names $MATCH_HEAD, but the head is ${now:-unknown} (state $PRSTATE). Review that head first."
+    || die "not merging $REPO#$PR: $MATCH_SAYS $MATCH_HEAD, but the head is ${now:-unknown} (state $PRSTATE). Review that head first."
+}
+
+# --wait without --match-head: the head of the first read is the one the caller
+# decided to merge, so it is named from then on as if by --match-head. A push
+# during the wait would otherwise be merged unreviewed as soon as the gate opens
+# for it. Not on a stale read: right after a push GitHub can still show the old
+# head, and the wait is for the new one.
+bind_wait_head() {
+  [[ "$WAIT" == "1" && "$DRY" != "1" && -z "$MATCH_HEAD" ]] || return 0
+  [[ "$(jq -r '.next.stale_head // false' <<<"$STATUS")" != "true" ]] || return 0
+  MATCH_HEAD=$(jq -r '.headOid // ""' <<<"$STATUS")
+  MATCH_SAYS="--wait started on"
 }
 
 # With "soft" (the re-reads of --wait), a failed read returns 1 and leaves
@@ -349,6 +366,7 @@ EOF
   PRSTATE=$ps; METHODS=$m; CROSS=$c; DRAFT=$d; HEADREF=$h; BASEREF=$b
   attribution_warn
   unnamed_check
+  bind_wait_head
   match_head_check
 }
 
@@ -508,7 +526,7 @@ merged_head_check() { # merged_head_check <outcome JSON>
   [[ -n "$MATCH_HEAD" ]] || return 0
   now=$(jq -r '.data.repository.pullRequest.headRefOid // ""' <<<"$json" 2>/dev/null)
   [[ "$now" == "$MATCH_HEAD" ]] \
-    || die "$REPO#$PR reads as merged, but at head ${now:-unknown}, while --match-head names $MATCH_HEAD. Nobody checked the merged head here: review it."
+    || die "$REPO#$PR reads as merged, but at head ${now:-unknown}, while $MATCH_SAYS $MATCH_HEAD. Nobody checked the merged head here: review it."
 }
 
 # --wait spends one budget across both waits below — for the gate to open and

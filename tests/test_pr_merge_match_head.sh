@@ -144,6 +144,45 @@ echo "case 11: without the flag the merged head is not compared"
 MERGED_AT=$H2 run
 check "exit 0" "0" "$RC"
 
+# Without --match-head, --wait names the head of the first read itself.
+echo "case 12: a push during --wait ends the call, although the gate opens for the new head"
+{ st wait $H1; st wait $H1; st merge $H2; } > "$STUB_DIR/seq"
+run --wait
+check "exit 2" "2" "$RC"
+check "gh pr merge not called" "" "$(cat "$STUB_DIR/merge.log")"
+says "both heads named" "--wait started on $H1, but the head is $H2 (state OPEN)" "$OUT"
+check "no read after the new head" "3" "$(cat "$STUB_DIR/count")"
+
+echo "case 13: a push during --wait ends the call at once, also while the gate still waits"
+{ st wait $H1; st wait $H2; st merge $H2; } > "$STUB_DIR/seq"
+run --wait
+check "exit 2" "2" "$RC"
+check "stopped at the first read of the new head" "2" "$(cat "$STUB_DIR/count")"
+
+echo "case 14: the head stays, --wait merges it, and GitHub gets the SHA"
+{ st wait $H1; st merge $H1; } > "$STUB_DIR/seq"
+run --wait
+check "exit 0" "0" "$RC"
+says "SHA in the merge call" "--match-head-commit $H1" "$(cat "$STUB_DIR/merge.log")"
+
+echo "case 15: a push during --wait gets no Self-review attestation"
+{ st wait $H1; st request-review $H2; } > "$STUB_DIR/seq"
+run --wait --self-reviewed
+check "exit 2" "2" "$RC"
+check "nothing posted" "" "$(cat "$STUB_DIR/comment.log")"
+
+echo "case 16: GitHub still shows the head before a push — --wait binds to the pushed head"
+{ st wait $H1 | sed 's/"next":{/"next":{"stale_head":true,/'; st wait $H2; st merge $H2; } > "$STUB_DIR/seq"
+MERGED_AT=$H2 run --wait
+check "exit 0" "0" "$RC"
+says "the pushed head in the merge call" "--match-head-commit $H2" "$(cat "$STUB_DIR/merge.log")"
+
+echo "case 17: the queue merged another head than the one --wait started on"
+st merge $H1 > "$STUB_DIR/seq"
+QUEUED_READS=2 MERGED_AT=$H2 run --wait
+check "exit 2" "2" "$RC"
+says "merged head named" "reads as merged, but at head $H2, while --wait started on $H1" "$OUT"
+
 if [ "$fail" -eq 0 ]; then
     echo "all pass"
 else
