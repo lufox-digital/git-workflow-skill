@@ -21,7 +21,7 @@ The skill uses a layered content architecture:
    | --- | --- | --- |
    | Verification | `verify-git-workflow.sh` | Reports on branch naming, commit message format, `.gitignore`, hooks, code ownership, PR templates, CI/CD and release configuration, conflict markers and commit signing |
    | Verification | `spec-cleanup-guard.sh` | Read-only gate: reports intermediate planning artifacts that must not reach the base branch (exit 1 when found) |
-   | Preflight | `repo-contribution-preflight.sh` | Collects a repository's contribution rules (README, contribution docs, templates, export rules, CI) before the first artifact |
+   | Preflight | `repo-contribution-preflight.sh` | Collects a repository's contribution rules (policy on AI-generated content, README, contribution docs, templates, export rules, CI) before the first artifact |
    | Preflight | `signing-preflight.sh` | Proves whether `git commit -S` writes a signature, with a probe commit on a throwaway branch and a temporary index |
    | Pull requests (GitHub) | `pr-status.sh` | Merge readiness of a pull request and the next valid action, printed as a command it does not run; `--watch` returns on the next actionable event |
    | Pull requests (GitHub) | `pr-merge.sh` | Merges a pull request with a method the repository allows, only when the gate is open, and reads the pull request back to confirm |
