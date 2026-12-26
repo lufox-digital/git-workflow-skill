@@ -330,18 +330,9 @@
            author:$notes[0].author.login, path:$notes[0].path, outdated:.isOutdated}
        ]) as $unanswered_threads
     | (([$p.comments.nodes[]? | select(.author.login | IN($responders[])) | .createdAt] | max) // "") as $responder_last_comment
-    # An answer to review-body findings (see $review_body_findings) must be
-    # about them. A comment that only asks a bot to review again
-    # ("@coderabbitai review") or the Self-review attestation pr-merge.sh posts
-    # says nothing about the findings; counted, either would clear the rung
-    # unread. The author posted exactly such a command after a review on
-    # netresearch/moodle-docker#113 and #114.
-    | (([$p.comments.nodes[]? | select(.author.login | IN($responders[]))
-         # Only a body that is nothing but a CodeRabbit command; a reply that
-         # merely starts with the mention ("@coderabbitai fixed in abc123")
-         # still answers.
-         | select((.body // "") | test("^\\s*(@coderabbitai\\s+((full\\s+)?review|resolve|pause|resume|summary|help|configuration)\\s*$|Self-review:)"; "i") | not)
-         | .createdAt] | max) // "") as $responder_last_answer
+    # Where an answer to review-body findings can stand (see
+    # $review_body_findings).
+    | ([$p.comments.nodes[]? | select(.author.login | IN($responders[])) | .body // ""]) as $responder_bodies
     | ([$p.comments.nodes[]? | select(.author.login | IN($responders[]) | not)
                             | select(.createdAt > $responder_last_comment)]) as $unanswered_comments
     # Bots are reported but never drive the ladder: a Renovate or Dependabot
@@ -517,12 +508,17 @@
     # "Additional comments" and 37 "Outside diff range comments"; none read 0.
     # Every review of the PR counts, not only those on the head: a later
     # review of a newer commit does not repeat the earlier body. Bot accounts
-    # only, as for the comments above. A finding is answered once the author
-    # or the viewer has commented after the review was submitted, the same
-    # last-word test the address-comments rung uses, so the operator clears it
-    # by saying in the pull request what was done about it. "Nitpick comments"
-    # are deliberately not counted: CodeRabbit counts them apart from
-    # "Actionable comments posted".
+    # only, as for the comments above. A finding is answered once a comment of
+    # the author or the viewer links the review, so the operator clears it by
+    # saying in the pull request what was done about it. The last-word test of
+    # the address-comments rung is too weak here: an own review or a bot
+    # command after the review clears it without a word on the findings. In 231
+    # pull requests merged between 2026-12-24 and 2026-12-26, 6 such findings
+    # were real defects still on main; the comments on 3 of them never mentioned
+    # the defect. A later CodeRabbit review is no answer either: 5 of the 6 had
+    # one, and none of them named the defect again. "Nitpick comments" are
+    # deliberately not counted: CodeRabbit counts them apart from "Actionable
+    # comments posted".
     # allReviews is attached by complete_reviews in pr-status.sh when the PR
     # has more reviews than the GraphQL window of 50 holds.
     | ([($p.allReviews // $p.reviews.nodes)[]?
@@ -555,7 +551,9 @@
        | {author: .author.login, review_id: .databaseId, commit: (.commit.oid // null),
           url: .url, submitted_at: .submittedAt,
           count: ($sections | map(.count) | add), sections: $sections,
-          answered: ((.submittedAt // "") != "" and $responder_last_answer > .submittedAt)}]) as $review_body_findings
+          # The literal URL, not followed by a digit: ids share prefixes.
+          answered: ((.url // "") as $url | $url != ""
+                     and any($responder_bodies[] | split($url)[1:][]; test("^[0-9]") | not))}]) as $review_body_findings
     # A cancelled context that reported again under the same name is STALE:
     # the later row is the answer and the cancelled one is a leftover. One that
     # never reported again is genuinely unmet and still shuts the gate — but it
@@ -1144,17 +1142,18 @@
             why:"\($s.unanswered_human) comment(s) posted after your last word by \($s.unanswered_by|join(", ")) — issue comments live outside reviewThreads, so \"0 unresolved\" above does not cover them",
             urls:$s.unanswered_urls}
          # Findings a CodeRabbit review put into its body (see
-         # $review_body_findings). Same rung and same clearing test as the
-         # comments above: work outside reviewThreads, answered by a comment
-         # of yours written after the review.
+         # $review_body_findings). Same rung as the comments above: work
+         # outside reviewThreads, answered by a comment of yours that links
+         # the review.
          elif ([$s.review_body_findings[] | select(.answered | not)] | length) > 0 then
            ([$s.review_body_findings[] | select(.answered | not)]) as $open
            | {action:"address-comments",
               why:("\($open | map(.count) | add) finding(s) in the body of CodeRabbit review(s) "
                    + ($open | map("\(.review_id) on \((.commit // "")[0:7])") | join(", "))
                    + " — review-body sections are not review threads, so \"0 unresolved\" above does not cover them."
-                   + " Read and address them, then say in a PR comment what was done; a comment of yours"
-                   + " after the review clears this"),
+                   + " Read and address them, then say in a PR comment what was done and link each review there: "
+                   + ($open | map(.url) | join(" "))
+                   + " — a comment without the link does not clear this"),
               urls:($open | map(.url))}
          # Draft sits BELOW the branches that report real work — a conflict, a
          # stale base, a red check, an open thread all stay worth doing while
