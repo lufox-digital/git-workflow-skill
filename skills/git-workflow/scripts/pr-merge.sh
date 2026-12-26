@@ -41,6 +41,15 @@
 #                                     # has read the run and accepts it.
 #                                     # Without the flag the merge is refused
 #                                     # (exit 2) with each check and message.
+#   pr-merge.sh -R owner/repo 123 --match-head SHA
+#                                     # merge only while SHA (40 characters) is
+#                                     # the head of the pull request; any other
+#                                     # head is refused (exit 2) before anything
+#                                     # is posted or waited for, and GitHub
+#                                     # gets the SHA with the merge call, so a
+#                                     # push in between is refused as well.
+#                                     # pr-sweep.sh passes the one head it may
+#                                     # merge.
 #   pr-merge.sh -R owner/repo 123 --self-reviewed
 #                                     # the review the gate demands is one an
 #                                     # exhausted Copilot quota (or two failed
@@ -151,6 +160,7 @@ skill_version() {
 }
 
 REPO=""; PR=""; DRY=0; SELF_REVIEWED=0; RETARGET=0; WAIT=0; REQUEST_CR=0; ACCEPT_STEP_FAILURES=0
+MATCH_HEAD=""
 WAIT_INTERVAL=20; WAIT_MAX=3600; WAIT_TUNED=0
 # One read during --wait may take at most this long (the bound pr-status.sh
 # puts on its own rate-limit lookup).
@@ -169,6 +179,7 @@ while [ $# -gt 0 ]; do
     --self-reviewed) SELF_REVIEWED=1; shift ;;
     --retarget-stacked) RETARGET=1; shift ;;
     --accept-step-failures) ACCEPT_STEP_FAILURES=1; shift ;;
+    --match-head) need "$@"; MATCH_HEAD="$2"; shift 2 ;;
     --wait) WAIT=1; shift ;;
     --request-coderabbit) REQUEST_CR=1; shift ;;
     --interval) need "$@"; WAIT_INTERVAL="$2"; WAIT_TUNED=1; shift 2 ;;
@@ -191,6 +202,8 @@ for v in "$WAIT_INTERVAL" "$WAIT_MAX"; do
   [[ "$v" =~ ^(0|[1-9][0-9]*)$ ]] || die "--interval and --max-wait take whole seconds without a leading zero, got: $v"
 done
 [ "$WAIT_INTERVAL" -ge 1 ] || die "--interval must be at least 1"
+[[ -z "$MATCH_HEAD" || "$MATCH_HEAD" =~ ^[0-9a-f]{40}$ ]] \
+  || die "--match-head takes the full 40-character commit SHA, got: $(printf %q "$MATCH_HEAD")"
 if [ "$REQUEST_CR" = "1" ] && [ "$WAIT" = "0" ]; then
   die "--request-coderabbit only applies with --wait"
 fi
@@ -279,6 +292,18 @@ unnamed_check() {
     || die "not merging $REPO#$PR: no pull request was named, and the local HEAD ${LOCAL_HEAD:0:8} at the start of this call is not its head commit ${want:0:8}. Push or pull if needed and run this again, or name it: pr-merge.sh -R $REPO $PR"
 }
 
+# --match-head: compared on every read, so nothing is posted (--self-reviewed,
+# --request-coderabbit) or waited for on another head, and a pull request that
+# somebody merged at another head is not reported as merged. 2, not 1: waiting
+# does not bring the old head back.
+match_head_check() {
+  local now
+  [[ -n "$MATCH_HEAD" ]] || return 0
+  now=$(jq -r '.headOid // ""' <<<"$STATUS")
+  [[ "$now" == "$MATCH_HEAD" ]] \
+    || die "not merging $REPO#$PR: --match-head names $MATCH_HEAD, but the head is ${now:-unknown} (state $PRSTATE). Review that head first."
+}
+
 # With "soft" (the re-reads of --wait), a failed read returns 1 and leaves
 # every variable as the previous read set it: one failed read is not a gate
 # state. Without it, a failed read ends the script with exit 2.
@@ -324,6 +349,7 @@ EOF
   PRSTATE=$ps; METHODS=$m; CROSS=$c; DRAFT=$d; HEADREF=$h; BASEREF=$b
   attribution_warn
   unnamed_check
+  match_head_check
 }
 
 # A draft is never merged, whatever its checks do. pr-status.sh answers wait for
@@ -468,10 +494,21 @@ outcome() {
   query($owner:String!,$name:String!,$pr:Int!){
     repository(owner:$owner,name:$name){
       pullRequest(number:$pr){
-        state isInMergeQueue autoMergeRequest{ enabledBy{ login } }
+        state headRefOid isInMergeQueue autoMergeRequest{ enabledBy{ login } }
       }
     }
   }' 2>/dev/null
+}
+
+# --match-head on a pull request that an outcome read reports as merged: another
+# commit can have been pushed and merged since the last gate read, and that is no
+# success for this caller.
+merged_head_check() { # merged_head_check <outcome JSON>
+  local json="$1" now
+  [[ -n "$MATCH_HEAD" ]] || return 0
+  now=$(jq -r '.data.repository.pullRequest.headRefOid // ""' <<<"$json" 2>/dev/null)
+  [[ "$now" == "$MATCH_HEAD" ]] \
+    || die "$REPO#$PR reads as merged, but at head ${now:-unknown}, while --match-head names $MATCH_HEAD. Nobody checked the merged head here: review it."
 }
 
 # --wait spends one budget across both waits below — for the gate to open and
@@ -523,6 +560,7 @@ wait_in_queue() {
 $f
 EOF
       if [ "$state" = "MERGED" ]; then
+        merged_head_check "$q"
         printf 'pr-merge: %s#%s merged (%s)\n' "$REPO" "$PR" "$label"
         exit 0
       fi
@@ -1086,7 +1124,9 @@ if [ "${#RETARGET_CMDS[@]}" -gt 0 ]; then
 fi
 
 CMD=(gh pr merge "$PR" --repo "$REPO" "$METHOD")
-if [[ "$UNNAMED" == "1" ]]; then
+if [[ -n "$MATCH_HEAD" ]]; then
+  CMD+=(--match-head-commit "$MATCH_HEAD")
+elif [[ "$UNNAMED" == "1" ]]; then
   # GitHub refuses the merge when the head moved after the last read.
   CMD+=(--match-head-commit "$(jq -r '.headOid' <<<"$STATUS")")
 fi
@@ -1131,6 +1171,7 @@ if [ "$RC" -ne 0 ]; then
     GOT=$(printf '%s' "$Q" | jq -r '.data.repository.pullRequest.state // empty' 2>/dev/null)
   fi
   if [ "$GOT" = "MERGED" ]; then
+    merged_head_check "$Q"
     printf 'pr-merge: %s#%s merged (%s)\n' "$REPO" "$PR" "$METHOD"
     printf 'pr-merge: note: gh pr merge exited %s with "%s", but the PR reads back as merged\n' \
       "$RC" "$(printf '%s' "$OUT" | tr '\n' ' ')" >&2
@@ -1165,7 +1206,10 @@ while :; do
 $F
 EOF
     PROBED=1
-    [ "$STATE" = "MERGED" ] && break
+    if [[ "$STATE" == "MERGED" ]]; then
+      merged_head_check "$Q"
+      break
+    fi
     # Keyed on what the PR reports, not on the repo-level QUEUE flag: an entry
     # that exists is an entry, whatever the configuration said a moment ago.
     [ "$INQ" = "true" ] && break
