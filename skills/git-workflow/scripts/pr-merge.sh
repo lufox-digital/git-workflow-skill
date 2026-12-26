@@ -362,17 +362,23 @@ bind_wait_head() {
 # write no review is in flight and the gate answers merge; #183 (see
 # CR_START_MAX) was queued 14 s after ready and merged with three findings open.
 # --wait turns that merge into a wait; without it the merge goes on with a note.
+CR_SINCE=""; CR_SINCE_AT=0; CR_HOLD_LEFT=""
 coderabbit_start_check() {
   local since age
+  CR_HOLD_LEFT=""
   [[ "$ACTION" == "merge" ]] || return 0
   since=$(jq -r '.coderabbit_due_since // ""' <<<"$STATUS")
   age=$(jq -rn --arg t "$since" 'now - ($t | fromdateiso8601) | floor' 2>/dev/null) || return 0
-  # The draft state ended before this call, so the age is at least the run time
-  # of the call: a local clock behind GitHub's cannot stretch the wait.
-  [[ "$age" -ge "$SECONDS" ]] || age=$SECONDS
+  # The draft state ended before the first read that shows its end, so the age
+  # is at least the time since that read: a local clock behind GitHub's cannot
+  # stretch the wait. The draft state can end while this call runs, so the run
+  # time of the call says nothing about it.
+  [[ "$since" == "$CR_SINCE" ]] || { CR_SINCE="$since"; CR_SINCE_AT=$SECONDS; }
+  [[ "$age" -ge $((SECONDS - CR_SINCE_AT)) ]] || age=$((SECONDS - CR_SINCE_AT))
   [[ "$age" -lt "$CR_START_MAX" ]] || return 0
   if [[ "$WAIT" == "1" && "$DRY" != "1" ]]; then
     ACTION="wait"
+    CR_HOLD_LEFT=$((CR_START_MAX - age))
     WHY="marked ready at $since and CodeRabbit has no result for this head yet; holding the merge for it until ${CR_START_MAX}s after that time"
   else
     printf 'pr-merge: note: %s#%s was marked ready at %s and CodeRabbit has no result for this head yet, so its findings can come after the merge; --wait holds the merge for it\n' \
@@ -597,10 +603,12 @@ merged_head_check() { # merged_head_check <outcome JSON>
 WAITED=0; DEADLINE=""
 start_wait() { [ -n "$DEADLINE" ] || DEADLINE=$((SECONDS + WAIT_MAX)); }
 # The next sleep: what is left of --max-wait and of the wall-clock deadline,
-# at most --interval. Once either is used up it is 0 or less, which ends the
-# wait.
+# at most --interval, and at most what is left of a hold for the start of
+# CodeRabbit. Once one of the first two is used up it is 0 or less, which ends
+# the wait.
 next_step() {
   local step=$WAIT_INTERVAL
+  [ -n "$CR_HOLD_LEFT" ] && [ "$CR_HOLD_LEFT" -lt "$step" ] && step=$CR_HOLD_LEFT
   [ $((WAIT_MAX - WAITED)) -lt "$step" ] && step=$((WAIT_MAX - WAITED))
   [ $((DEADLINE - SECONDS)) -lt "$step" ] && step=$((DEADLINE - SECONDS))
   printf '%s\n' "$step"
@@ -986,7 +994,7 @@ if [ "$WAIT" = "1" ] && [ "$DRY" != "1" ] && gate_waitable && [ "$INQUEUE" != "t
     sleep "$step"
     WAITED=$((WAITED + step))
     GATE_WAITED=1
-    if read_status soft; then gate_ok=1; draft_stop; cr_read; cr_draft_note; else gate_ok=0; fi
+    if read_status soft; then gate_ok=1; draft_stop; cr_read; cr_draft_note; else gate_ok=0; CR_HOLD_LEFT=""; fi
     if [ "$gate_ok" = "1" ] && [ "$SR_MID" = "0" ] && self_review_due same; then
       SR_MID=1
       printf 'pr-merge: request-review appeared while waiting on %s, the head this call started on — attesting the self-review\n' \

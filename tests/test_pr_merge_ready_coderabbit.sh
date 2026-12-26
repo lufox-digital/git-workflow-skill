@@ -212,6 +212,36 @@ PR_MERGE_CODERABBIT_START_MAX=3 run --wait --interval 1 --max-wait 15 >/dev/null
 exits 0
 check "merged once" "1" "$(merges)"
 
+echo "case 7b: the draft state ends while the call already waits — still holds the merge"
+# The date in the future keeps the clock out of it: only the time since the
+# first read of this date counts.
+reset
+for n in 1 2 3 4; do gate "gate.$n.json" 3600 "$CR_RUNNING" attested running; done
+for n in 5 6; do gate "gate.$n.json" -60 "$CR_DRAFT"; done
+gate gate.json -60 "$CR_CLEAN" attested ended
+PR_MERGE_CODERABBIT_START_MAX=4 run --wait --interval 1 --max-wait 60 >/dev/null; rc=$?
+exits 0
+check "read the gate until the review was there" "7" "$(wc -l < "$STUB_DIR/gate.log" | tr -d ' ')"
+check "merged once" "1" "$(merges)"
+
+echo "case 7c: a long --interval does not lengthen the hold"
+reset
+gate gate.json 14 "$CR_DRAFT"
+PR_MERGE_CODERABBIT_START_MAX=20 run --wait --interval 600 --max-wait 3600 >/dev/null; rc=$?
+exits 0
+check "no sleep longer than what is left of the hold" "true" "$([[ "$(sleeps | tr ' ' '\n' | sort -n | tail -1)" -le 6 ]] && echo true || echo false)"
+check "merged once" "1" "$(merges)"
+
+echo "case 7d: a failed read during the hold — goes back to the --interval"
+reset
+gate gate.1.json 19 "$CR_DRAFT"
+for n in 2 3; do echo 'not json' > "$STUB_DIR/gate.$n.json"; done
+gate gate.json 280 "$CR_CLEAN" attested ended
+PR_MERGE_CODERABBIT_START_MAX=30 run --wait --interval 50 --max-wait 3600 >/dev/null; rc=$?
+exits 0
+check "the interval after each failed read" "50 50" "$(sleeps | cut -d' ' -f2-3)"
+check "merged once" "1" "$(merges)"
+
 echo "case 8: without --wait — merges as before and says once why that can be too early"
 reset
 gate gate.1.json 14 "$CR_DRAFT" open
