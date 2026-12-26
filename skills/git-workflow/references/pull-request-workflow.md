@@ -120,11 +120,20 @@ file, a line range and a severity, or under the heading
 one on the head (beyond the 50 newest it reads the rest over REST, and stops
 with an error when that read fails), prints a `review body :` line per review that has such a
 section (count, review id, commit), lists them in `--json` as
-`review_body_findings`, and answers `address-comments` until you or the author
-comment on the pull request after that review. Read the findings, fix or reject
-each, then say in a PR comment what was done; that comment clears the rung. A
-comment that is only a bot command (`@coderabbitai review`) or the `Self-review:`
-attestation does not count as that answer.
+`review_body_findings`, and answers `address-comments` until a PR comment by you
+or the author links that review (on a bot's pull request: by you). Read the
+findings with `gh api repos/<owner>/<repo>/pulls/<number>/reviews/<id> --jq .body`,
+because `--threads` does not show them. The label of a section can be an image
+there: look for `alt="Additional comments"` or `alt="Outside diff"` under the
+heading `#### Inline Comments`. The entries below such a label have no thread;
+entries below a severity image, such as `alt="Minor"`, have one and are answered
+there. Fix or reject each finding, then say in a PR
+comment what was done and put the link of the review into it
+(`https://github.com/<owner>/<repo>/pull/<number>#pullrequestreview-<id>`; the
+`review body :` line prints it). One comment can link several reviews. Nothing
+else clears the rung: no comment without the link, such as an own review, and
+no later CodeRabbit review, because it covers only the new commits and does not
+repeat an open finding.
 `Nitpick comments` are not counted.
 
 A resolved thread can still need a reply. On GitHub, `unanswered_threads`
@@ -858,6 +867,10 @@ head, and `pr-merge.sh` refusing.
 
 The guarantee that does not change: a comment posted by somebody else *after*
 your last word still raises the rung, on a bot pull request as anywhere else.
+
+The last word is the test for comments only. A finding in the body of a
+CodeRabbit review is cleared by a comment that links the review, and by nothing
+else (see "CodeRabbit review bodies are a fourth channel" in this file).
 
 ### Your pull request to a repository you cannot write to
 
@@ -1657,7 +1670,9 @@ then edit the text within the suggestion block"
 A `suggestion` block typed into a review body is therefore ordinary fenced
 code: the change is made by hand, and "I committed your suggestion" mis-states
 what happened. And the review body is not a thread, so there is nothing to
-resolve — answer with a PR comment citing the commit SHA.
+resolve — answer with a PR comment citing the commit SHA. For a CodeRabbit
+review the comment must also contain the link of the review, or
+`pr-status.sh` keeps answering `address-comments`.
 
 ### Subagent findings: verify line anchors against the diff you fetched
 

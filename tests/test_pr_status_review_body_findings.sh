@@ -7,9 +7,11 @@
 # and NEXT=merge on netresearch/moodle-docker#109 while review 5879112466
 # carried a Major finding on docker/moodle/Dockerfile line 64.
 #
-# pr-status.sh now prints a `review body` line per such review, lists them in
-# --json as review_body_findings, and answers address-comments until the
-# author or the viewer has commented after the review.
+# pr-status.sh prints a `review body` line per such review, lists them in
+# --json as review_body_findings, and answers address-comments until a comment
+# of the author or the viewer links the review. A later comment without the
+# link does not count, and neither does a later review: neither shows that
+# somebody read the finding.
 #
 # The review bodies are real, copied from the API into
 # tests/fixtures/coderabbit-review-body/ (bodies verbatim, other fields
@@ -44,14 +46,16 @@ chmod +x "$STUB_DIR/gh"
 # The fixture's reviews are turned into the GraphQL shape: the login loses the
 # [bot] suffix REST appends, and the REST user type becomes __typename. The
 # head is the PR head, which may be a later commit than the review's.
-# comments-json is a list of [login, createdAt].
+# comments-json is a list of [login, createdAt, body]. An absolute fixture path
+# is used as it is.
 # With WINDOW=short the GraphQL window holds only the approving review and
 # claims 60 in totalCount, so the fixture's reviews are reachable only through
 # the REST read; WINDOW_REST=missing makes that read fail, WINDOW_REST=short
 # makes it return fewer reviews than totalCount.
 stub() {
   local fixture="$1" head="$2" comments="$3" login_override="${4:-}"
-  python3 - "$STUB_DIR/graphql.json" "$FIX/$fixture" "$head" "$comments" "$login_override" <<'PY'
+  [[ "$fixture" == /* ]] || fixture="$FIX/$fixture"
+  python3 - "$STUB_DIR/graphql.json" "$fixture" "$head" "$comments" "$login_override" <<'PY'
 import sys, json
 import os
 path, fixture, head, comments, login_override = sys.argv[1:6]
@@ -141,17 +145,23 @@ case_() {
   fi
 }
 
+# The end of the line for an open finding and for an answered one.
+review_url() { jq -r --argjson id "$2" '.reviews[] | select(.id == $id) | .html_url' "$FIX/$1"; }
+open_() { printf ' — open: read it, fix or reject each finding, then say what was done in a PR comment that links %s' "$(review_url "$1" "$2")"; }
+DONE=' — answered'
+
 echo "pr-status.sh: findings in a CodeRabbit review body, outside threads"
 
 # The v1 heading from vault#648. The fixture stops before the finding details.
 VAULT_HEAD=e3c8df4b7cec2c2a151618697d75a2c59ce7153e
 VAULT_LINE='  review body : coderabbitai 1 outside diff range comment(s) outside threads (review 6315425297, commit e3c8df4)'
+VAULT_URL="$(review_url vault-648.json 6315425297)"
 stub vault-648.json "$VAULT_HEAD" '[]'
 case_ "a numbered Outside the diff heading needs an answer" address-comments \
-      '[{"review_id":6315425297,"commit7":"e3c8df4","count":1,"answered":false}]' "$VAULT_LINE"
-stub vault-648.json "$VAULT_HEAD" '[["someone", "2026-12-12T21:05:00Z", "Fixed the rollback"]]'
-case_ "a substantive response clears the new heading" merge \
-      '[{"review_id":6315425297,"commit7":"e3c8df4","count":1,"answered":true}]' "$VAULT_LINE — answered after the review"
+      '[{"review_id":6315425297,"commit7":"e3c8df4","count":1,"answered":false}]' "$VAULT_LINE$(open_ vault-648.json 6315425297)"
+stub vault-648.json "$VAULT_HEAD" '[["someone", "2026-12-12T21:05:00Z", "Fixed the rollback, see '"$VAULT_URL"'"]]'
+case_ "a response that links the review clears the new heading" merge \
+      '[{"review_id":6315425297,"commit7":"e3c8df4","count":1,"answered":true}]' "$VAULT_LINE$DONE"
 stub vault-648.json "$VAULT_HEAD" '[]' 'coderabbitai'
 case_ "a user copying the new bot heading does not block" merge '[]' -
 stub vault-648.json "$VAULT_HEAD" '[]'
@@ -163,26 +173,48 @@ case_ "zero and a prose example are not findings" merge '[]' -
 # The moodle-docker#109 finding as reported while unanswered.
 UNANSWERED_109='[{"review_id":5879112466,"commit7":"6206543","count":1,"answered":false}]'
 LINE_109='  review body : coderabbitai 1 additional comment(s) outside threads (review 5879112466, commit 6206543)'
+URL_109="$(review_url moodle-docker-109.json 5879112466)"
+OPEN_109="$LINE_109$(open_ moodle-docker-109.json 5879112466)"
 
 # Case 1 is the PR that motivated this: the finding sits in the review of
 # 6206543, and the PR head is the later 03a1c5f, whose own CodeRabbit review
 # has an empty body. Head-only scanning would miss it.
 stub moodle-docker-109.json 03a1c5fbc447dfe2ae1469f614b0017f4de293b4 '[]'
-case_ "moodle-docker#109 verbatim: Additional comments: 1 on an older commit" \
+case_ "moodle-docker#109 verbatim: Additional comments: 1 on an older commit, a later review does not answer it" \
       address-comments "$UNANSWERED_109" \
-      "$LINE_109"
+      "$OPEN_109"
+
+# On a merged pull request nobody has to act on the line any more.
+stub moodle-docker-109.json 03a1c5fbc447dfe2ae1469f614b0017f4de293b4 '[]'
+jq '.data.repository.pullRequest.state="MERGED"' "$STUB_DIR/graphql.json" > "$STUB_DIR/merged.json"
+cp "$STUB_DIR/merged.json" "$STUB_DIR/graphql.json"
+case_ "a merged pull request shows the open finding without an instruction" \
+      none "$UNANSWERED_109" \
+      "$LINE_109 — not answered"
 
 stub moodle-docker-109.json 03a1c5fbc447dfe2ae1469f614b0017f4de293b4 \
-     '[["someone", "2026-11-12T17:00:00Z"]]'
-case_ "an author comment BEFORE the review does not answer it" \
+     '[["someone", "2026-11-12T17:40:00Z", "Own review of 03a1c5f (whole diff): no open finding."]]'
+case_ "an author comment after the review without its link does not answer it" \
       address-comments "$UNANSWERED_109" \
-      "$LINE_109"
+      "$OPEN_109"
 
 stub moodle-docker-109.json 03a1c5fbc447dfe2ae1469f614b0017f4de293b4 \
-     '[["someone", "2026-11-12T17:40:00Z"]]'
-case_ "an author comment after the review answers it: merge, line still shown" \
+     '[["someone", "2026-11-12T17:40:00Z", "Done, see '"$URL_109"'0"]]'
+case_ "the link of a review whose number only starts with this one does not answer it" \
+      address-comments "$UNANSWERED_109" \
+      "$OPEN_109"
+
+stub moodle-docker-109.json 03a1c5fbc447dfe2ae1469f614b0017f4de293b4 \
+     '[["coderabbitai", "2026-11-12T17:40:00Z", "See '"$URL_109"'"]]'
+case_ "the link in a comment of somebody else does not answer it" \
+      address-comments "$UNANSWERED_109" \
+      "$OPEN_109"
+
+stub moodle-docker-109.json 03a1c5fbc447dfe2ae1469f614b0017f4de293b4 \
+     '[["someone", "2026-11-12T17:40:00Z", "['"$URL_109"']('"$URL_109"'): the message is fixed in 228bb0b."]]'
+case_ "an author comment that links the review answers it: merge, line still shown" \
       merge '[{"review_id":5879112466,"commit7":"6206543","count":1,"answered":true}]' \
-      '  review body : coderabbitai 1 additional comment(s) outside threads (review 5879112466, commit 6206543) — answered after the review'
+      "$LINE_109$DONE"
 
 # A comment that only asks the bot to review again, or the Self-review
 # attestation pr-merge.sh posts, says nothing about the findings. On
@@ -192,32 +224,32 @@ stub moodle-docker-109.json 03a1c5fbc447dfe2ae1469f614b0017f4de293b4 \
      '[["someone", "2026-11-12T17:40:00Z", "@coderabbitai review"]]'
 case_ "an @coderabbitai command after the review does not answer it" \
       address-comments "$UNANSWERED_109" \
-      "$LINE_109"
+      "$OPEN_109"
 
 stub moodle-docker-109.json 03a1c5fbc447dfe2ae1469f614b0017f4de293b4 \
-     '[["someone", "2026-11-12T17:40:00Z", "@coderabbitai Fixed the Dockerfile message in 228bb0b."]]'
-case_ "a reply that starts with the mention but says what was done answers it" \
+     '[["someone", "2026-11-12T17:40:00Z", "@coderabbitai '"$URL_109"': fixed the Dockerfile message in 228bb0b."]]'
+case_ "a reply that starts with the mention and links the review answers it" \
       merge '[{"review_id":5879112466,"commit7":"6206543","count":1,"answered":true}]' \
-      "$LINE_109 — answered after the review"
+      "$LINE_109$DONE"
 
 stub moodle-docker-109.json 03a1c5fbc447dfe2ae1469f614b0017f4de293b4 \
      '[["someone", "2026-11-12T17:40:00Z", "Self-review: 03a1c5fbc447\n\nThe diff on this head was reviewed by the PR author."]]'
 case_ "a Self-review attestation after the review does not answer it" \
       address-comments "$UNANSWERED_109" \
-      "$LINE_109"
+      "$OPEN_109"
 
 # Both shapes in one body: an emoji-prefixed <summary> "Additional comments: 2"
 # and a bold Markdown "Outside diff range comments (1)" inside a CAUTION quote.
 stub coding_agent_cli_toolset-187.json ce45c7d972a200861eb485ba9d00972e3db5bcf8 '[]'
 case_ "coding_agent_cli_toolset#187 verbatim: Additional comments: 2 plus Outside diff range comments (1)" \
       address-comments '[{"review_id":5681828678,"commit7":"ce45c7d","count":3,"answered":false}]' \
-      '  review body : coderabbitai 2 additional, 1 outside diff range comment(s) outside threads (review 5681828678, commit ce45c7d)'
+      "  review body : coderabbitai 2 additional, 1 outside diff range comment(s) outside threads (review 5681828678, commit ce45c7d)$(open_ coding_agent_cli_toolset-187.json 5681828678)"
 
 # Only the Markdown outside-diff heading, no <summary> section of either kind.
 stub typo3-ddev-skill-94.json 97adeb1dfae1243d4289a9dd6603a3d3576743eb '[]'
 case_ "typo3-ddev-skill#94 verbatim: only Outside diff range comments (1)" \
       address-comments '[{"review_id":5614686022,"commit7":"97adeb1","count":1,"answered":false}]' \
-      '  review body : coderabbitai 1 outside diff range comment(s) outside threads (review 5614686022, commit 97adeb1)'
+      "  review body : coderabbitai 1 outside diff range comment(s) outside threads (review 5614686022, commit 97adeb1)$(open_ typo3-ddev-skill-94.json 5614686022)"
 
 # Negative cases: real CodeRabbit reviews with findings only in threads
 # ("Actionable comments posted: 3") and no body section of that kind.
@@ -236,7 +268,7 @@ case_ "a User account named like the bot is ignored" merge '[]' -
 WINDOW=short stub moodle-docker-109.json 03a1c5fbc447dfe2ae1469f614b0017f4de293b4 '[]'
 case_ "a finding outside the 50-review window is read over REST" \
       address-comments "$UNANSWERED_109" \
-      "$LINE_109"
+      "$OPEN_109"
 
 # The REST read fails or comes back short: no verdict at all, never a merge
 # on a partial list.
@@ -258,22 +290,38 @@ done
 # threads while this review held two architecture findings, one of them Major.
 HEAD_243=6d208028751ef609fec462f1255069b8ef182a23
 LINE_243='  review body : coderabbitai 1 additional, 2 architecture comment(s) outside threads (review 6428764693, commit 6d20802)'
+URL_243="$(review_url t3x-nr-passkeys-be-243.json 6428764693)"
 stub t3x-nr-passkeys-be-243.json "$HEAD_243" '[]'
 case_ "t3x-nr-passkeys-be#243 verbatim: two architecture findings, one additional" \
-      address-comments '[{"review_id":6428764693,"commit7":"6d20802","count":3,"answered":false}]' "$LINE_243"
+      address-comments '[{"review_id":6428764693,"commit7":"6d20802","count":3,"answered":false}]' "$LINE_243$(open_ t3x-nr-passkeys-be-243.json 6428764693)"
 stub t3x-nr-passkeys-be-243.json "$HEAD_243" \
-     '[["someone", "2026-12-20T08:00:00Z", "Recovery procedure fixed; the removal rule moves to a follow-up."]]'
-case_ "an answer after the review clears architecture findings" merge \
-      '[{"review_id":6428764693,"commit7":"6d20802","count":3,"answered":true}]' "$LINE_243 — answered after the review"
+     '[["someone", "2026-12-20T08:00:00Z", "'"$URL_243"': recovery procedure fixed; the removal rule moves to a follow-up."]]'
+case_ "an answer that links the review clears architecture findings" merge \
+      '[{"review_id":6428764693,"commit7":"6d20802","count":3,"answered":true}]' "$LINE_243$DONE"
 stub t3x-nr-passkeys-be-243-additional.json 0759e822bffbe041304b3fbc3ac4fce3b27e819d '[]'
 case_ "t3x-nr-passkeys-be#243 verbatim: additional comments named by an image" \
       address-comments '[{"review_id":6429122013,"commit7":"0759e82","count":3,"answered":false}]' \
-      '  review body : coderabbitai 3 additional comment(s) outside threads (review 6429122013, commit 0759e82)'
+      "  review body : coderabbitai 3 additional comment(s) outside threads (review 6429122013, commit 0759e82)$(open_ t3x-nr-passkeys-be-243-additional.json 6429122013)"
+
+# Two reviews of one pull request with findings: each needs its own link.
+jq -s '{reviews: map(.reviews) | add}' "$FIX/t3x-nr-passkeys-be-243.json" \
+   "$FIX/t3x-nr-passkeys-be-243-additional.json" > "$STUB_DIR/two-reviews.json"
+URL_243B="$(review_url t3x-nr-passkeys-be-243-additional.json 6429122013)"
+stub "$STUB_DIR/two-reviews.json" 0759e822bffbe041304b3fbc3ac4fce3b27e819d \
+     '[["someone", "2026-12-20T23:00:00Z", "'"$URL_243B"': all three fixed."]]'
+case_ "a link to the second of two reviews leaves the first one open" address-comments \
+      '[{"review_id":6428764693,"commit7":"6d20802","count":3,"answered":false},{"review_id":6429122013,"commit7":"0759e82","count":3,"answered":true}]' \
+      "$LINE_243$(open_ t3x-nr-passkeys-be-243.json 6428764693)"
+stub "$STUB_DIR/two-reviews.json" 0759e822bffbe041304b3fbc3ac4fce3b27e819d \
+     '[["someone", "2026-12-20T23:00:00Z", "'"$URL_243"' and '"$URL_243B"': all fixed."]]'
+case_ "one comment can answer both reviews" merge \
+      '[{"review_id":6428764693,"commit7":"6d20802","count":3,"answered":true},{"review_id":6429122013,"commit7":"0759e82","count":3,"answered":true}]' \
+      "$LINE_243$DONE"
 
 stub t3x-nr-passkeys-fe-149.json 641f08d13da4af296b021d7f746a90eda9c0b5f0 '[]'
 case_ "t3x-nr-passkeys-fe#149 verbatim: outside diff comments named by an image" \
       address-comments '[{"review_id":6243435620,"commit7":"641f08d","count":2,"answered":false}]' \
-      '  review body : coderabbitai 2 outside diff range comment(s) outside threads (review 6243435620, commit 641f08d)'
+      "  review body : coderabbitai 2 outside diff range comment(s) outside threads (review 6243435620, commit 641f08d)$(open_ t3x-nr-passkeys-fe-149.json 6243435620)"
 
-[[ "$ran" == 22 ]] || { echo "  FAIL ran $ran of 22 cases"; fail=1; }
+[[ "$ran" == 27 ]] || { echo "  FAIL ran $ran of 27 cases"; fail=1; }
 exit "$fail"

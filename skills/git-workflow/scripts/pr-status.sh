@@ -215,7 +215,8 @@
 # findings outside any thread ("Additional comments: N", "Outside diff range
 # comments (N)", "### Outside the diff (N)", "#### Architecture Findings"): {author, review_id, commit, url, submitted_at, count,
 # sections, answered}. An unanswered entry (no comment by the author or the
-# viewer after the review) makes NEXT address-comments.
+# viewer links the review; by the viewer alone on a bot's pull request) makes
+# NEXT address-comments.
 #
 # Before writing a jq filter against any of these, consider whether --watch
 # already answers the question; it usually does, and a hand-rolled poll loop is
@@ -1121,8 +1122,8 @@ render() {
     "  threads     : \(.unresolved_threads) unresolved",
     ((.unanswered_threads // [])[]
        | "  reply in    : \(.threadId) (\(.path), \(.author)) — resolved without a reply"),
-    ((.review_body_findings // [])[]
-       | "  review body : \(.author) \(.sections | map("\(.count) \(.kind)") | join(", ")) comment(s) outside threads (review \(.review_id), commit \((.commit // "")[0:7]))\(if .answered then " — answered after the review" else "" end)"),
+    (.state as $state | (.review_body_findings // [])[]
+       | "  review body : \(.author) \(.sections | map("\(.count) \(.kind)") | join(", ")) comment(s) outside threads (review \(.review_id), commit \((.commit // "")[0:7]))\(if .answered then " — answered" elif $state != "OPEN" then " — not answered" else " — open: read it, fix or reject each finding, then say what was done in a PR comment that links \(.url)" end)"),
     (if .unanswered_comments > 0 then
        "  comments    : \(.unanswered_comments) unanswered (\(.unanswered_by|join(", ")))\(if .unanswered_human == 0 then " — bots only, not gating" else "" end)"
      else empty end),
