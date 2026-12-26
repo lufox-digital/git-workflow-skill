@@ -103,6 +103,24 @@ txt=$(run)
 says  "prose rendering" "NEXT: merge" "$txt"
 says  "prose names the MR" "MR !7  Add a feature" "$txt"
 
+echo "case 1b: number and head go into the printed commands, so an answer with anything else is refused"
+# refused_answer <label> <jq filter on the merge request>
+refused_answer() {
+  local label="$1" rc=0
+  fixture mergeable success
+  mr_set "$2"
+  out=$(run --json) || rc=$?
+  check "$label: exit" 2 "$rc"
+  check "$label: nothing printed" "" "$out"
+  says "$label: message" "gitlab.example.com answered with another number or a head that is no commit id" "$(cat "$WORK/err")"
+}
+refused_answer "a head with shell text" '.sha = "'"$HEAD"'; echo injected"'
+refused_answer "a head with a second line" '.sha = "'"$HEAD"'\necho injected"'
+refused_answer "a number with shell text" '.iid = "7; echo injected"'
+refused_answer "another merge request" '.iid = 8'
+fixture mergeable success; mr_set '.sha = null | .head_pipeline = null'
+check "no head yet is still reported" "7" "$(run --json | jq -r .number)"
+
 echo "case 2: GitLab says mergeable but the head pipeline failed — fix-ci"
 fixture mergeable failed
 echo '[{"name": "lint", "status": "failed", "allow_failure": false}, {"name": "flaky", "status": "failed", "allow_failure": true}]' > "$FX/jobs.json"

@@ -1274,6 +1274,13 @@ snapshot_gitlab() {
       fi ;;
     *) ;;
   esac
+  # Number and head go unquoted into the commands printed on NEXT, and a pasted
+  # link chooses the server that sends them. The head is null while a merge
+  # request has no commits.
+  jq -e --argjson pr "$((10#$PR))" '.iid == $pr
+      and (.sha == null or ((.sha | type) == "string" and (.sha | test("\\A[0-9a-f]{40}([0-9a-f]{24})?\\z"))))' \
+    <<<"$mr" >/dev/null 2>&1 \
+    || die "merge request $FORGE_PROJECT!$PR: $FORGE_HOST answered with another number or a head that is no commit id; nothing printed from it"
   ap=$(gl "$mrp/approvals") || die "could not read the approvals of $FORGE_PROJECT!$PR"
   disc=$(gl_list "$mrp/discussions?per_page=100") || die "could not read the discussions of $FORGE_PROJECT!$PR"
   ps=$(gl "projects/$enc") || die "could not read the project settings of $FORGE_PROJECT"
