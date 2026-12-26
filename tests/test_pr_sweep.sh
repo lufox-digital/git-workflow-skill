@@ -104,12 +104,24 @@ STUB
 }
 CASE_N=0
 
+# sth <state> <action> <settled> <head> [why] -> one line that also carries
+# checks_settled and headOid, which st leaves out
+sth() { printf '{"state":"%s","checks_settled":%s,"headOid":"%s","next":{"action":"%s","why":"%s"}}\n' "$1" "$3" "$4" "$2" "${5:-reason}"; }
+H1=1111111111111111111111111111111111111111
+H2=2222222222222222222222222222222222222222
+
 # st <state> <action> [why] -> one pr-status.sh --json line
 st() { printf '{"state":"%s","next":{"action":"%s","why":"%s"}}\n' "$1" "$2" "${3:-reason}"; }
 
 pr() { # pr <owner/repo> <n> <line>...   (lines of the pr-status sequence)
     local repo="$1" n="$2"; shift 2
     printf '%s %s\n' "$repo" "$n" >> "$D/list"
+    printf '%s\n' "$@" > "$D/seq/${repo//\//_}-$n"
+}
+
+prs() { # prs <owner/repo> <n> <sha> <line>...   (like pr, the list line names a commit)
+    local repo="$1" n="$2" sha="$3"; shift 3
+    printf '%s %s %s\n' "$repo" "$n" "$sha" >> "$D/list"
     printf '%s\n' "$@" > "$D/seq/${repo//\//_}-$n"
 }
 
@@ -276,6 +288,143 @@ printf '# header\n\no/r 18  # trailing comment\n' > "$D/list"
 run
 check "exit 0" "0" "$RC"
 check "one read" "1" "$(calls "$D/status.log")"
+
+# The answer pr-status.sh gave for 46 pull requests whose approval a workflow
+# posts only after the checks have passed: the sweep ended on its first pass.
+NOT_SETTLED='no review on the current head (11111111) — do not merge unreviewed. a host approval is missing (reviewDecision REVIEW_REQUIRED): the branch rules require an approval on 11111111, which neither the Self-review attestation nor a Copilot review supplies. Someone other than the author has to approve it (CI is NOT settled yet: 7 pending)'
+
+echo "case 19: a line with the reviewed SHA waits on request-review until the checks settle, then merges"
+setup
+prs o/r 19 $H1 "$(sth OPEN request-review false $H1 "$NOT_SETTLED")" "$(sth OPEN merge true $H1 clean)" "$(sth MERGED none true $H1)"
+run
+check "exit 0" "0" "$RC"
+check "merged once the approval was there" "1" "$(calls "$D/merge.log")"
+check "attention file empty" "" "$(cat "$D/attn")"
+says "the wait is logged with its reason" "waiting: the checks have not settled, NEXT: request-review — no review on the current head" "$OUT"
+
+echo "case 20: request-review stops once the checks have settled"
+setup
+prs o/r 20 $H1 "$(sth OPEN request-review false $H1 "$NOT_SETTLED")" "$(sth OPEN request-review true $H1 'no review')"
+run
+check "exit 3" "3" "$RC"
+check "attention line" "o/r 20 NEXT: request-review — no review" "$(cat "$D/attn")"
+check "stopped on the second read" "2" "$(calls "$D/status.log")"
+
+echo "case 21: checks that never settle end at --timeout and name the state"
+setup
+prs o/r 21 $H1 "$(sth OPEN request-review false $H1 "$NOT_SETTLED")"
+run --timeout 0
+check "exit 4" "4" "$RC"
+says "the last state is named" "o/r#21 last: request-review, checks not settled" "$OUT"
+
+echo "case 22: unsettled checks make no other action wait"
+setup
+pr o/r 22 "$(sth OPEN resolve-threads false $H1 '1 unresolved thread')"
+run
+check "exit 3" "3" "$RC"
+check "read once, not waited on" "1" "$(calls "$D/status.log")"
+
+echo "case 23: a head pushed after the start is not merged, though the gate says merge"
+setup
+prs o/r 23 $H1 "$(sth OPEN request-review false $H1 "$NOT_SETTLED")" "$(sth OPEN merge true $H2 clean)" "$(sth MERGED none true $H2)"
+run
+check "exit 3" "3" "$RC"
+check "pr-merge.sh not called" "0" "$(calls "$D/merge.log")"
+says "attention names both commits" "o/r 23 the head is $H2, but the list names $H1 as reviewed" "$(cat "$D/attn")"
+
+echo "case 24: without a SHA a changed head stops a waiting action too"
+setup
+pr o/r 24 "$(sth OPEN wait false $H1)" "$(sth OPEN wait false $H2)"
+run
+check "exit 3" "3" "$RC"
+check "stopped on the second read" "2" "$(calls "$D/status.log")"
+says "attention names both commits" "the head changed from $H1 to $H2 during the sweep" "$(cat "$D/attn")"
+
+echo "case 25: merged by something else at a new head is not ALL MERGED"
+setup
+pr o/r 25 "$(sth OPEN wait false $H1)" "$(sth MERGED none true $H2)"
+run
+check "exit 3" "3" "$RC"
+says "attention names the state" "(state MERGED, NEXT: none)" "$(cat "$D/attn")"
+says_not "no ALL MERGED" "ALL MERGED" "$OUT"
+
+echo "case 26: pr-merge.sh is bound to the head that was read"
+setup
+pr o/r 26 "$(sth OPEN merge true $H1 clean)" "$(sth MERGED none true $H1)"
+run
+check "exit 0" "0" "$RC"
+check "pr-merge.sh arguments" "-R o/r 26 --match-head $H1" "$(cat "$D/merge.log" 2>/dev/null)"
+
+echo "case 27: the head is taken from the first read that succeeds"
+setup
+pr o/r 27 FAIL "$(sth OPEN wait false $H1)" "$(sth OPEN merge true $H2 clean)"
+run
+check "exit 3" "3" "$RC"
+check "pr-merge.sh not called" "0" "$(calls "$D/merge.log")"
+
+echo "case 28: without a SHA request-review stops, also while the checks are unsettled"
+setup
+pr o/r 28 "$(sth OPEN request-review false $H1 "$NOT_SETTLED")" "$(sth OPEN merge true $H1 clean)"
+run
+check "exit 3" "3" "$RC"
+check "read once, not waited on" "1" "$(calls "$D/status.log")"
+check "pr-merge.sh not called" "0" "$(calls "$D/merge.log")"
+
+echo "case 29: the first read already shows another head than the reviewed one"
+setup
+prs o/r 29 $H1 "$(sth OPEN merge true $H2 clean)"
+run
+check "exit 3" "3" "$RC"
+check "pr-merge.sh not called" "0" "$(calls "$D/merge.log")"
+says "attention names both commits" "o/r 29 the head is $H2, but the list names $H1 as reviewed" "$(cat "$D/attn")"
+
+echo "case 30: a third field that is no full SHA is an error at the start"
+for bad in 11111111 "${H1}1" "${H1%1}g" "${H1%1}A" main; do
+    setup
+    pr o/r 1 "$(sth OPEN merge true $H1 clean)"
+    printf 'o/r 30 %s\n' "$bad" >> "$D/list"
+    run
+    check "$bad: exit 2" "2" "$RC"
+    says "$bad: line named" "list:2: '$bad' is not a commit SHA" "$OUT"
+    check "$bad: nothing read" "0" "$(calls "$D/status.log")"
+done
+setup
+printf 'o/r 30 %s extra\n' "$H1" > "$D/list"
+run
+check "a fourth field: exit 2" "2" "$RC"
+
+echo "case 31: tabs between the fields and a trailing comment are accepted"
+setup
+prs o/r 31 "$H1  # reviewed" "$(sth OPEN merge true $H1 clean)" "$(sth MERGED none true $H1)"
+printf 'o/r\t31\t%s\t# reviewed\n' "$H1" > "$D/list"
+run
+check "exit 0" "0" "$RC"
+check "the listed SHA goes to pr-merge.sh" "-R o/r 31 --match-head $H1" "$(cat "$D/merge.log" 2>/dev/null)"
+
+echo "case 32: one pull request listed with two commits, or once without one, is an error"
+setup
+printf 'o/r 32 %s\no/r 32 %s\n' "$H1" "$H2" > "$D/list"
+run
+check "exit 2" "2" "$RC"
+says "named" "o/r 32 is listed twice with different commits" "$OUT"
+setup
+printf 'o/r 32 %s\no/r 32\n' "$H1" > "$D/list"
+run
+check "with and without: exit 2" "2" "$RC"
+
+echo "case 33: an answer without a head cannot confirm the SHA"
+setup
+prs o/r 33 $H1 "$(st OPEN merge clean)"
+run
+check "exit 3" "3" "$RC"
+check "read once" "1" "$(calls "$D/status.log")"
+check "pr-merge.sh not called" "0" "$(calls "$D/merge.log")"
+says "attention says why" "the head is not in the pr-status.sh answer" "$(cat "$D/attn")"
+
+# Merge-gate hooks outside this repository read this exact line from the copy
+# that is called, and refuse a sweep by a copy without it.
+echo "case 34: the marker line of the list format"
+check "marker present once" "1" "$(grep -cxF '# list-fields: repo number head-sha' "$REAL")"
 
 if [ "$fail" -eq 0 ]; then
     echo "all pass"

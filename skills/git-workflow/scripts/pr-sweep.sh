@@ -14,12 +14,18 @@
 # Usage:
 #   pr-sweep.sh [--interval SEC] [--timeout SEC] [--attention FILE] LISTFILE
 #
-#   LISTFILE     one `owner/repo number` per line; `#` starts a comment,
-#                blank lines are ignored
+#   LISTFILE     one `owner/repo number [SHA]` per line; `#` starts a comment,
+#                blank lines are ignored. SHA is the commit whose diff was
+#                reviewed, all 40 lowercase hex characters. Only a line with a SHA waits
+#                on request-review, see below
 #   --interval   seconds between passes (default 480)
 #   --timeout    overall limit in seconds (default 14400, i.e. 4 h)
 #   --attention  file the attention lines are written to; it is truncated at
 #                start (default LISTFILE.attention)
+#
+# The next line is read by merge-gate hooks: a copy that carries it compares the
+# SHA of each list line with the head before it merges. Do not reword it.
+# list-fields: repo number head-sha
 #
 # Each pass runs `pr-status.sh -R owner/repo N --json` once per PR that is not
 # finished yet and dispatches on `.state` and `.next.action`, never on prose:
@@ -30,10 +36,19 @@
 #                                    reads again), anything else: attention
 #   wait, await-review,
 #   await-checks, await-capacity     keep waiting
+#   request-review while
+#   .checks_settled is false, on a
+#   line with a SHA                  keep waiting, as pr-merge.sh --wait does:
+#                                    the approval can still arrive, for example
+#                                    from a workflow that approves after the
+#                                    checks pass. A required context that never
+#                                    reports keeps the checks unsettled, so such
+#                                    a wait ends at --timeout (exit 4)
 #   rules-unavailable, or a failed
 #   pr-status.sh read                keep waiting once; on the second
 #                                    consecutive pass: attention
-#   anything else                    attention — request-review, a closed PR,
+#   anything else                    attention — any other request-review, a
+#                                    closed PR,
 #                                    stuck-queue-entry (re-enqueue once is a
 #                                    judgement call, not a loop step), an
 #                                    action this script does not know
@@ -43,7 +58,19 @@
 # cancels a queue run that may still be in flight
 # (references/merge-gate-watcher.md, "Re-queuing cancels the run already in
 # flight"). pr-merge.sh --self-reviewed is never passed: the attestation is a
-# statement about a diff somebody read, so request-review stops the sweep.
+# statement about a diff somebody read.
+#
+# The sweep merges a PR at one head only: the SHA of its line or, on a line
+# without one, .headOid of the first pr-status.sh read that succeeded. A push
+# after the review is a diff nobody read, while the gate can still answer merge
+# for it: a workflow that approves every head after its checks counts as a
+# review on that head. So another head is an attention stop with both commits,
+# whatever .next.action says; also for a PR that reads MERGED, because the
+# other head was merged. Review the new head, put its SHA into the list and
+# start the sweep again. Without a SHA the sweep cannot know whether the head
+# it read first was reviewed; that is why such a line never waits on
+# request-review. pr-merge.sh gets the head as --match-head, which refuses a push
+# that lands between the read and the merge.
 #
 # An attention stop does not abort the pass: the remaining PRs are still read
 # and merged, then the sweep exits. One log line per state change per PR, with
@@ -122,15 +149,15 @@ done
 
 # ------------------------------------------------------------ the list -----
 PRS=()
-declare -A SEEN=()
+declare -A SEEN=() REVIEWED=()
 n=0
 while IFS= read -r line || [ -n "$line" ]; do
   n=$((n + 1))
   line="${line%%#*}"
-  r=""; num=""; extra=""
-  read -r r num extra <<<"$line" || true
+  r=""; num=""; sha=""; extra=""
+  read -r r num sha extra <<<"$line" || true
   [ -z "$r" ] && continue
-  [ -n "$num" ] && [ -z "$extra" ] || die "$LIST:$n: expected 'owner/repo number', got '$line'"
+  [ -n "$num" ] && [ -z "$extra" ] || die "$LIST:$n: expected 'owner/repo number [SHA]', got '$line'"
   case "$r" in
     */*/*) die "$LIST:$n: '$r' is not owner/repo; pr-sweep.sh merges GitHub pull requests only, and a GitLab project (host/group/project) is read with pr-status.sh" ;;
     /*|*/) die "$LIST:$n: '$r' is not owner/repo" ;;
@@ -138,9 +165,15 @@ while IFS= read -r line || [ -n "$line" ]; do
     *) die "$LIST:$n: '$r' is not owner/repo" ;;
   esac
   is_uint "$num" || die "$LIST:$n: '$num' is not a PR number"
+  [[ -z "$sha" || "$sha" =~ ^[0-9a-f]{40}$ ]] \
+    || die "$LIST:$n: '$sha' is not a commit SHA of 40 lowercase hex characters"
   key="$r#$num"
-  [ -n "${SEEN[$key]:-}" ] && continue
+  if [ -n "${SEEN[$key]:-}" ]; then
+    [[ "${REVIEWED[$key]:-}" == "$sha" ]] || die "$LIST:$n: $r $num is listed twice with different commits"
+    continue
+  fi
   SEEN[$key]=1
+  [[ -z "$sha" ]] || REVIEWED[$key]="$sha"
   PRS+=("$key")
 done < "$LIST"
 
@@ -151,7 +184,7 @@ done < "$LIST"
 : > "$ATTN" || die "cannot write the attention file $ATTN"
 
 # ----------------------------------------------------------- the sweep -----
-declare -A FINISHED=() LAST=() FAILS=() ENQUEUED=()
+declare -A FINISHED=() LAST=() FAILS=() ENQUEUED=() HEAD=()
 ERR="$(mktemp)"
 trap 'rm -f "$ERR"' EXIT
 
@@ -191,7 +224,7 @@ probe_failed() { # probe_failed <pr> <reason>
 one_line() { tr -s '\n\t ' '   ' <<<"$1" | sed 's/^ //; s/ $//'; }
 
 sweep_one() { # sweep_one <owner/repo#N>
-  local pr="$1" repo num out rc state action why mout
+  local pr="$1" repo num out rc state action why mout head unsettled match=()
   repo="${pr%#*}"; num="${pr##*#}"
 
   rc=0
@@ -207,10 +240,36 @@ sweep_one() { # sweep_one <owner/repo#N>
   fi
   why=$(jq -r '.next.why // ""' <<<"$out" 2>/dev/null) || why=""
 
+  # Before the MERGED test: ALL MERGED must not cover another head.
+  head=$(jq -r '.headOid // ""' <<<"$out" 2>/dev/null) || head=""
+  if [[ -n "${REVIEWED[$pr]:-}" && "$head" != "${REVIEWED[$pr]}" ]]; then
+    attention "$pr" "the head is ${head:-not in the pr-status.sh answer}, but the list names ${REVIEWED[$pr]} as reviewed (state $state, NEXT: $action); not merged by this sweep — review the head, put its SHA into the list, then start the sweep again"
+    return
+  fi
+  if [[ -n "$head" ]]; then
+    [[ -n "${HEAD[$pr]:-}" ]] || HEAD[$pr]="$head"
+    if [[ "$head" != "${HEAD[$pr]}" ]]; then
+      attention "$pr" "the head changed from ${HEAD[$pr]} to $head during the sweep (state $state, NEXT: $action); not merged by this sweep at the new head — review it, then start the sweep again"
+      return
+    fi
+    match=(--match-head "${REVIEWED[$pr]:-$head}")
+  fi
+
   if [ "$state" = "MERGED" ]; then
     FAILS[$pr]=0
     FINISHED[$pr]="merged"
     note "$pr" "merged" "MERGED"
+    return
+  fi
+
+  # Only an explicit false waits: without the field, request-review stops. And
+  # only for a commit the list names as reviewed: the approval that ends this
+  # wait can come from a workflow that approves every head.
+  unsettled=$(jq -r '.checks_settled == false' <<<"$out" 2>/dev/null) || unsettled=""
+
+  if [[ "$action" == "request-review" && "$unsettled" == "true" && -n "${REVIEWED[$pr]:-}" ]]; then
+    FAILS[$pr]=0
+    note "$pr" "request-review, checks not settled" "waiting: the checks have not settled, NEXT: $action — $why"
     return
   fi
 
@@ -227,7 +286,7 @@ sweep_one() { # sweep_one <owner/repo#N>
         return
       fi
       rc=0
-      mout=$("$SCRIPT_DIR/pr-merge.sh" -R "$repo" "$num" 2>&1) || rc=$?
+      mout=$("$SCRIPT_DIR/pr-merge.sh" -R "$repo" "$num" ${match[@]+"${match[@]}"} 2>&1) || rc=$?
       case "$rc" in
         0) ENQUEUED[$pr]=1
            LAST[$pr]=""
