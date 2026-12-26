@@ -96,8 +96,7 @@ Before merging: threads resolved, CI green (incl. annotations), rebased, signed,
 # Forgejo/Gitea: gate, then merge locally and signed (FORGEJO_URL, FORGEJO_TOKEN):
 ./scripts/forgejo-merge.sh [--remote NAME] [--check-merged] -R owner/repo N
 # What a repository expects, before the first artifact, also before an issue text
-# is drafted: prints its policy on AI-generated content first
-# (a repository you do not trust: only with --section ai-policy):
+# is drafted: prints its policy on AI-generated content first:
 ./scripts/repo-contribution-preflight.sh [--repo <dir>] [--section ai-policy|docs|templates|packaging|ci|tools]
 # Which copy is installed here (every script answers this):
 ./scripts/pr-status.sh --version
