@@ -79,7 +79,7 @@ and call it protected.
 
 ## PR Merge Requirements
 
-Before merging: threads resolved, CI green (incl. annotations), rebased, signed, **and reviewed** on the current head — by a human, a bot, or the author through `pr-merge.sh --self-reviewed`. A review is mandatory; a *bot* review is not, and one is waited for only while it is actually in flight. Rebase-only + signed: `git merge --ff-only`.
+Before merging: threads resolved, CI green (incl. annotations), rebased, signed, **and reviewed** on the current head — by a human, a bot, or the author through `pr-merge.sh --self-reviewed`. A review is mandatory; a *bot* review is not, and one is waited for only while it is actually in flight. Before you record your own review of a script, program or hook, try the five inputs in `references/pull-request-workflow.md`, "What your own review tries". Rebase-only + signed: `git merge --ff-only`.
 
 ## Verification
 

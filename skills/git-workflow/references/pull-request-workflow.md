@@ -361,8 +361,9 @@ who then also wrote the commits the change collides with. Name that person,
 with the counts. If the history shows a de-facto solo repository (every prior
 PR self-merged without review, nobody else commits), the review rule cannot be
 satisfied by another person. That does not license merging silently: read the
-diff yourself, record it as described in "Putting the self-review on the
-record" below, and state the deviation in the PR. Merge authority is a
+diff yourself, try the inputs in "What your own review tries", record it as
+described in "Putting the self-review on the record" below, and state the
+deviation in the PR. Merge authority is a
 separate question that the measurement does not answer.
 
 #### CodeRabbit answers when it declines, and does not catch up afterwards
@@ -572,8 +573,9 @@ each check. Read the run, fix what the step asked for, or merge with
 
 When *both* reviewers are walled — Copilot out of monthly quota, CodeRabbit rate
 limited — no bot review is obtainable and the documented path is to read the diff
-yourself and merge on the attestation (`pr-merge.sh --self-reviewed`), noting in
-the PR that the bot review was unavailable. That is not a shortcut around the
+yourself, try the inputs in "What your own review tries" and merge on the
+attestation (`pr-merge.sh --self-reviewed`), noting in the PR that the bot review
+was unavailable. That is not a shortcut around the
 gate; it is the gate's own fallback, and it is worth doing properly: in the same
 session, the one PR CodeRabbit *did* review returned a genuine defect, and the
 hand review of the remaining three found four more.
@@ -683,6 +685,36 @@ Measured on 2026-09-26 on TYPO3-Documentation/TYPO3CMS-Guide-HowToDocument:
 the POST requesting a human reviewer returned `404 Not Found`. Without
 `triage`, do not request; a reply in the review thread already notifies the
 reviewer.
+
+### What your own review tries before it says "no open finding"
+
+Reading the diff finds a wrong line, but not a case that the code does not
+handle. So when the diff changes a script, a program or a hook, run the changed
+code with each of these inputs that it can get, and read the output and the exit
+status. Work in a scratch copy, and use a stub or a test instance for every step
+that sends, deletes or writes: an input that passes does the real thing. Each
+example is a defect that the author's own review of 2026-12-26 missed and
+CodeRabbit found afterwards:
+
+1. **A later step fails after an earlier one worked.** The result of the earlier
+   step must stay, or the error must say that it is lost. In
+   lufox-digital/matrix-e2ee-cli#26, a failed request for the second page
+   dropped the events of the first.
+2. **A file or program that the code calls is missing.** The code must fail and
+   name it, unless its documentation says that it lets the action pass. In lufox-digital/github-release-skill#306, a check without its
+   helper script compared nothing and ended with exit 0.
+3. **An unknown option, or one option too many.** The code must refuse it. In the
+   same pull request, a second option was ignored without a word.
+4. **The user ends a prompt with Ctrl+D.** The message must name the abort. In
+   lufox-digital/timetracker#1239, it said that the command line was wrong.
+5. **A value that looks like syntax**, such as `--`, a leading `-` or an empty
+   string, in the place of a value. The code must take it as that value or refuse
+   it by name, never read it as an option or a separator. In
+   lufox-digital/matrix-skill#280, a file with the name `--` was taken for the
+   separator in front of the message.
+
+Fix what fails, add the input as a test case and push. Then record the review of
+the new head as the next section describes.
 
 ### Putting the self-review on the record (#203)
 
