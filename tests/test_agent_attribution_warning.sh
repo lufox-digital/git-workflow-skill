@@ -4,7 +4,7 @@
 # Regression test: commits that name an AI agent are reported on a repository
 # whose owner wants none, and nowhere else.
 #
-# lufox-digital/typo3_http_guard#62 was merged with 15 commits whose author and
+# lufox-digital/t3x-lf-http-guard#62 was merged with 15 commits whose author and
 # committer were "Claude <noreply@anthropic.com>" and whose messages carried
 # three such trailers; neither pr-status.sh nor pr-merge.sh said a word. Another
 # project can require such a line, so the check runs only for the owners in
