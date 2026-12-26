@@ -385,6 +385,10 @@ else
     echo "  FAIL its passage is not printed once"; fail=1
 fi
 
+R=$(newrepo)
+ln -s "$OUT/private.md" "$R/AI_POLICY.md"
+ai_says "a skipped policy limits the sentence" "$R" "none found IN THIS CHECKOUT, apart from the skipped file\\(s\\) above — that is not a permission\$"
+
 echo "case 22: names and text of the repository cannot pass for the report"
 R=$(newrepo)
 printf 'AI policy\n' > "$R/AI_POLICY"$'\n'"=== CI ===.md"

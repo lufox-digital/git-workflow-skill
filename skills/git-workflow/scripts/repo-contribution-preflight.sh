@@ -309,7 +309,9 @@ if want ai-policy || want docs; then
         printf '       list outside this forge. A ban on AI-generated text means: do not draft it.\n'
         printf '    -> Passages that state no rule about AI-generated content count as none found.\n'
     else
-        printf '  none found IN THIS CHECKOUT — that is not a permission\n'
+        # A skipped file can hold one, so the sentence must not cover it.
+        if [[ -n "$skipped" ]]; then skipped=", apart from the skipped file(s) above"; fi
+        printf '  none found IN THIS CHECKOUT%s — that is not a permission\n' "$skipped"
     fi
     # After a hit as well: one passage does not make the search complete.
     printf '    -> the search knows common words only; read CONTRIBUTING yourself\n'
