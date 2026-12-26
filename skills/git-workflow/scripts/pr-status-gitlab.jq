@@ -158,7 +158,13 @@ def running:  . as $s | ["created","pending","running","waiting_for_resource","p
          {action:"ready", why:"detailed_merge_status: draft_status",
           cmd:"glab mr update \($mr.iid) --ready --repo https://\($s.repo)"}
     elif $dms == "mergeable" then
-      if ($ps.squash_option // "") == "always" then
+      # These two decide the printed command, so a value GitLab does not document
+      # is named instead of read as harmless. null: the reader may not see them.
+      if ([null, "merge", "rebase_merge", "ff"] | index($ps.merge_method) == null) then
+         {action:"blocked", why:"merge_method of the project is \($ps.merge_method | tojson), which this script does not know; read the merge request: \($mr.web_url // "")"}
+      elif ([null, "never", "always", "default_on", "default_off"] | index($ps.squash_option) == null) then
+         {action:"blocked", why:"squash_option of the project is \($ps.squash_option | tojson), which this script does not know; read the merge request: \($mr.web_url // "")"}
+      elif ($ps.squash_option // "") == "always" then
          {action:"blocked", why:"the project squashes every merge (squash_option: always), and squash is not used"}
       else
          {action:"merge", why:"pipeline, threads and conflicts are clear and GitLab reports mergeable",
@@ -175,3 +181,6 @@ def running:  . as $s | ["created","pending","running","waiting_for_resource","p
     else
          {action:"blocked", why:"detailed_merge_status: \($dms) — a gate this script does not resolve; read the merge request: \($mr.web_url // "")"}
     end )
+# Everything printed comes from here. A line break in a text of the server would
+# start a line of its own, for example a second NEXT.
+| walk(if type == "string" then gsub("[\\x{00}-\\x{1f}\\x{7f}-\\x{9f}]+"; " ") else . end)
