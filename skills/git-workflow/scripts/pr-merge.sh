@@ -77,6 +77,13 @@
 #                                     #   merged or left the queue, also for an
 #                                     #   entry that was queued before this
 #                                     #   call (it is not enqueued again).
+#                                     # The call is bound to the head of the
+#                                     # first read as with --match-head, or,
+#                                     # when that read still shows the head
+#                                     # before a push from this checkout, to
+#                                     # the pushed commit. A push while the
+#                                     # gate is waited for ends the call
+#                                     # (exit 2).
 #                                     # With --dry-run nothing is waited for.
 #   pr-merge.sh -R owner/repo 123 --wait --request-coderabbit
 #                                     # also wait out a CodeRabbit rate limit:
@@ -107,7 +114,8 @@
 # as for pr-status.sh (PR_STATUS_NO_AGENT_ATTRIBUTION, see its --help).
 #
 # Exit codes: 0 merged (or queued) AND confirmed by reading the PR back.
-# With --wait, 0 also when the PR merged while the gate was being waited for.
+# With --wait, 0 also when the PR merged at the head the call is bound to while
+# the gate was being waited for.
 # 1 the gate is shut and nothing was attempted, the pull request is a draft
 # (reported at the first read that shows it, also with --wait); with --wait also: the gate
 # turned to a step that is not a waiting one (request-review once the checks
@@ -116,7 +124,9 @@
 # out.
 # 2 an error — usage, lookup, the merge call itself failed, or it exited 0
 # while nothing merged and nothing entered the queue; a merge that would close
-# stacked pull requests (see --retarget-stacked); with --wait also: the last
+# stacked pull requests (see --retarget-stacked); with --match-head or --wait
+# also: the head is not the one the call is bound to, or the PR merged at
+# another head; with --wait also: the last
 # read of the gate or of the PR failed when --max-wait ran out; with
 # --request-coderabbit also: the comment read before posting the review
 # request, or the post itself, failed (never retried; a failed read while
@@ -160,7 +170,7 @@ skill_version() {
 }
 
 REPO=""; PR=""; DRY=0; SELF_REVIEWED=0; RETARGET=0; WAIT=0; REQUEST_CR=0; ACCEPT_STEP_FAILURES=0
-MATCH_HEAD=""
+MATCH_HEAD=""; MATCH_SAYS="--match-head names"; STALE_FROM=""
 WAIT_INTERVAL=20; WAIT_MAX=3600; WAIT_TUNED=0
 # One read during --wait may take at most this long (the bound pr-status.sh
 # puts on its own rate-limit lookup).
@@ -288,6 +298,10 @@ unnamed_check() {
     return 0
   fi
   want=$(jq -r '.headOid // ""' <<<"$STATUS")
+  # The same state, read without stale_head (a failed git ls-remote).
+  if [[ "$INQUEUE" != "true" && -n "$STALE_FROM" && "$want" == "$STALE_FROM" ]]; then
+    return 0
+  fi
   [[ -n "$want" && "$want" == "$LOCAL_HEAD" ]] \
     || die "not merging $REPO#$PR: no pull request was named, and the local HEAD ${LOCAL_HEAD:0:8} at the start of this call is not its head commit ${want:0:8}. Push or pull if needed and run this again, or name it: pr-merge.sh -R $REPO $PR"
 }
@@ -295,13 +309,37 @@ unnamed_check() {
 # --match-head: compared on every read, so nothing is posted (--self-reviewed,
 # --request-coderabbit) or waited for on another head, and a pull request that
 # somebody merged at another head is not reported as merged. 2, not 1: waiting
-# does not bring the old head back.
+# does not bring the old head back. The one exception is STALE_FROM (see
+# bind_wait_head), which is waited on.
 match_head_check() {
   local now
   [[ -n "$MATCH_HEAD" ]] || return 0
   now=$(jq -r '.headOid // ""' <<<"$STATUS")
-  [[ "$now" == "$MATCH_HEAD" ]] \
-    || die "not merging $REPO#$PR: --match-head names $MATCH_HEAD, but the head is ${now:-unknown} (state $PRSTATE). Review that head first."
+  [[ "$now" != "$MATCH_HEAD" ]] || return 0
+  # GitHub still shows the head before the push that --wait is bound to. Every
+  # answer of the gate is about the replaced commit then: wait, post nothing.
+  if [[ -n "$STALE_FROM" && "$now" == "$STALE_FROM" && "$PRSTATE" == "OPEN" ]]; then
+    ACTION="wait"
+    WHY="GitHub still shows ${now:0:8}, the head before the push of ${MATCH_HEAD:0:8}. If it stays there and no workflow run exists for ${MATCH_HEAD:0:8}, the push event was lost: re-stamp the commit and push again"
+    return 0
+  fi
+  die "not merging $REPO#$PR: $MATCH_SAYS $MATCH_HEAD, but the head is ${now:-unknown} (state $PRSTATE). Review that head first."
+}
+
+# --wait without --match-head: the head of the first read is the one the caller
+# decided to merge, so it is named from then on as if by --match-head. A push
+# during the wait would otherwise be merged unreviewed as soon as the gate opens
+# for it. Right after a push GitHub can still show the old head (stale_head of
+# pr-status.sh). The call is for the pushed head then, so that one is named, and
+# STALE_FROM keeps the old one as a head to wait on, never to merge.
+bind_wait_head() {
+  [[ "$WAIT" == "1" && "$DRY" != "1" && -z "$MATCH_HEAD" ]] || return 0
+  MATCH_SAYS="--wait started on"
+  MATCH_HEAD=$(jq -r '.headOid // ""' <<<"$STATUS")
+  if [[ "$(jq -r '.next.stale_head // false' <<<"$STATUS")" == "true" ]]; then
+    STALE_FROM=$MATCH_HEAD
+    MATCH_HEAD=$(jq -r '.next.pushed_head // .headOid // ""' <<<"$STATUS")
+  fi
 }
 
 # With "soft" (the re-reads of --wait), a failed read returns 1 and leaves
@@ -349,6 +387,7 @@ EOF
   PRSTATE=$ps; METHODS=$m; CROSS=$c; DRAFT=$d; HEADREF=$h; BASEREF=$b
   attribution_warn
   unnamed_check
+  bind_wait_head
   match_head_check
 }
 
@@ -508,7 +547,7 @@ merged_head_check() { # merged_head_check <outcome JSON>
   [[ -n "$MATCH_HEAD" ]] || return 0
   now=$(jq -r '.data.repository.pullRequest.headRefOid // ""' <<<"$json" 2>/dev/null)
   [[ "$now" == "$MATCH_HEAD" ]] \
-    || die "$REPO#$PR reads as merged, but at head ${now:-unknown}, while --match-head names $MATCH_HEAD. Nobody checked the merged head here: review it."
+    || die "$REPO#$PR reads as merged, but at head ${now:-unknown}, while $MATCH_SAYS $MATCH_HEAD. Nobody checked the merged head here: review it."
 }
 
 # --wait spends one budget across both waits below — for the gate to open and
@@ -631,8 +670,10 @@ EOF
 # waiting is attested as on the first read (once per call) when its reason is
 # one the flag accepts, the caller is the PR's human author, and the head is
 # still the head the call started on (START_HEAD). An attestation is never
-# minted mid-wait for a head the operator may not have seen: on a new head the
-# call ends with exit 1 and says to run the same command again.
+# minted mid-wait for a head the operator may not have seen: a new head
+# ends the call with exit 2 (match_head_check). Only the pushed head
+# after a stale first read is waited for; START_HEAD is still the old one, so the
+# call ends there with exit 1 and says to run the same command again.
 #
 # A dry run waits for nothing: it reports what the gate answers now.
 #
@@ -941,8 +982,8 @@ if [ "$ACTION" != "merge" ]; then
   printf 'pr-merge: not merging %s#%s — %s: %s\n' "$REPO" "$PR" "$ACTION" "$WHY" >&2
   # The advice in WHY says to use --self-reviewed, which reads as if the flag
   # were missing. Under --wait it attests mid-wait only on the head the call
-  # started on (see above), so a request-review that appeared on a new head
-  # needs the same command again. Only where a re-run can attest: a reason
+  # started on (see above), so a request-review that appeared on a pushed
+  # head after a stale first read needs the same command again. Only where a re-run can attest: a reason
   # --self-reviewed accepts, and a caller who is the PR's human author (the
   # checks above refuse the rest).
   rerun_advice

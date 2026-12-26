@@ -1232,8 +1232,8 @@ local_head_sync() {
       why="$why. The index holds staged changes an amend would fold into the commit: commit or unstage them first"
       cmd=""
     fi
-    jq -c --arg why "$why" --arg cmd "$cmd" \
-      '.next = ({action: "wait", why: $why, stale_head: true} + (if $cmd == "" then {} else {cmd: $cmd} end))' <<<"$out"
+    jq -c --arg why "$why" --arg cmd "$cmd" --arg pushed "$local_oid" \
+      '.next = ({action: "wait", why: $why, stale_head: true, pushed_head: $pushed} + (if $cmd == "" then {} else {cmd: $cmd} end))' <<<"$out"
     return
   fi
   if [[ -z "$remote_oid" || "$remote_oid" != "$head_oid" ]]; then

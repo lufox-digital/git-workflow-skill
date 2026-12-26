@@ -116,7 +116,7 @@ JSON
 pr() {
     local file="$1" state="$2" inq="$3"
     cat > "$STUB_DIR/$file" <<JSON
-{"data":{"repository":{"pullRequest":{"state":"$state","isInMergeQueue":$inq,"autoMergeRequest":null}}}}
+{"data":{"repository":{"pullRequest":{"state":"$state","headRefOid":"499b3ea8deadbeef","isInMergeQueue":$inq,"autoMergeRequest":null}}}}
 JSON
 }
 
