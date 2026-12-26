@@ -23,6 +23,9 @@ WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null
+# $WORK can lie inside another repository (TMPDIR in a checkout). Git stops
+# there, so a directory below it that is no repository stays none.
+export GIT_CEILING_DIRECTORIES="$WORK"
 
 fail=0
 check() { # check <name> <expected> <actual>
