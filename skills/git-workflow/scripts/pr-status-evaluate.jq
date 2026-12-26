@@ -16,6 +16,33 @@
     def is_errored_copilot_review:
       ((.author.login // "") | test("copilot"; "i"))
       and ((.body // "") | test("^Copilot\\b.*unable to review"; "i"));
+    # Agent attribution. An author, committer or trailer value names an agent by
+    # a known address or a known product name. A first name alone ("Claude") is
+    # not enough: people carry it too, so it counts with the address of the
+    # vendor only. Renovate, Dependabot and github-actions match nothing here.
+    # The two numbers are the accounts anthropic-code-agent[bot] and
+    # openai-code-agent[bot], whose commits carry the names Claude and Codex.
+    def agent_words: "(claude|codex|copilot|chatgpt|cursor|gemini|aider|devin|jules|openhands)";
+    def names_agent:
+      test("<(noreply@anthropic\\.com|noreply@openai\\.com|codex@openai\\.com|cursoragent@cursor\\.com|[^>@]+@aider\\.chat|openhands@all-hands\\.dev|([0-9]+\\+)?copilot(-swe-agent)?(\\[bot\\])?@users\\.noreply\\.github\\.com|([0-9]+\\+)?(claude|cursor|anthropic-code-agent|openai-code-agent)\\[bot\\]@users\\.noreply\\.github\\.com|242468646\\+claude@users\\.noreply\\.github\\.com|242516109\\+codex@users\\.noreply\\.github\\.com)>"; "i")
+      or test("^(claude (code|opus|sonnet|haiku|fable)\\b|(github )?copilot( |<|\\[|-swe-agent)|(openai )?codex( cli)? <[^>]*openai|chatgpt\\b|cursor agent\\b|gemini cli\\b|gemini-code-assist\\b|aider \\(|devin-ai-integration\\b|google-labs-jules\\b)"; "i");
+    # The marks of one commit message, one entry per kind, in order of the text.
+    # Every line is read, not only the trailer block git interpret-trailers
+    # would return: a squashed message carries such lines in its middle, and a
+    # warning about one line too many costs less than a missed one.
+    def attribution_marks:
+      [split("\n")[] | sub("\\s+$"; "")
+       | if test("^[a-z][a-z-]*-by:\\s*\\S"; "i") then
+           capture("^(?<k>[a-z][a-z-]*-by):\\s*(?<v>.+)$"; "i")
+           # Nobody is "assisted by" a person of that name in a trailer like
+           # "Assisted-by: Claude:claude-opus", so the bare word counts there.
+           | select((.v | names_agent)
+                    or ((.k | test("^(assisted|generated)-by$"; "i")) and (.v | test("^" + agent_words + "\\b"; "i"))))
+           | .k
+         elif test("^(claude|agent)-session:\\s*\\S"; "i") then capture("^(?<k>[a-z-]+):"; "i").k
+         elif test("https?://claude\\.ai/(code/session|share/|chat/)"; "i") then "claude.ai session link"
+         elif test("^[^a-z]*(generated|created|written) (with|by) \\[?" + agent_words + "\\b"; "i") then "Generated with"
+         else empty end];
     # A branch name on its way into a printed command. git allows ; $ & quotes
     # and backticks in one, and the head branch of a fork is chosen by its
     # author, while cmd is there to be copied and run. Plain names stay bare.
@@ -196,6 +223,21 @@
     | ($commits_total <= $commits_read
        and all($p.allCommits.nodes[]?.commit;
                (.authors.totalCount // 0) <= (.authors.nodes // [] | length))) as $authorship_complete
+    # Commits that name an agent, for the owners that want no such line; null
+    # for every other owner, so "not checked" never reads as "none found".
+    # Information only: the ladder and the merge gate never read it.
+    | (($repo.nameWithOwner // "" | split("/")[0] // "" | ascii_downcase) as $owner
+       | if ([$no_agent_owners | ascii_downcase | splits("[,\\s]+") | select(. != "")] | index($owner)) == null
+         then null
+         else [$p.allCommits.nodes[]?.commit
+               | (.message // "") as $m
+               | ([(if (.author // null) != null and ("\(.author.name // "") <\(.author.email // "")>" | names_agent) then "author" else empty end),
+                   (if (.committer // null) != null and ("\(.committer.name // "") <\(.committer.email // "")>" | names_agent) then "committer" else empty end)]
+                  + ($m | attribution_marks)
+                  | reduce .[] as $x ([]; if index($x) == null then . + [$x] else . end)) as $marks
+               | select(($marks | length) > 0)
+               | {oid, headline: ($m | split("\n")[0] // "" | gsub("[[:cntrl:]]"; " ") | .[0:100]), marks: $marks}]
+         end) as $agent_attribution
     # Self-review attestation (#203). An EXPLICIT operator assertion, not an
     # observation: a PR comment BY THE AUTHOR whose body carries a line
     # `Self-review: <sha>` prefix-matching the current head. This is the
@@ -781,6 +823,7 @@
         viewer_permission: ($repo.viewerPermission // ""),
         viewer_is_contributor: (($repo.viewerPermission // "") | IN("READ", "TRIAGE", "NONE")),
         authorship_complete: $authorship_complete,
+        agent_attribution: $agent_attribution,
         commits_read: $commits_read,
         commits_total: $commits_total,
         requested_reviewers: [$p.reviewRequests.nodes[]?.requestedReviewer|(.login // .slug)],

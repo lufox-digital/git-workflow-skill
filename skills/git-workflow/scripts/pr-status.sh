@@ -146,7 +146,7 @@
 #   state mergeable mergeState draft number title repo author author_is_bot
 #   viewer viewer_is_author attestation_available viewer_commits viewer_committed
 #   viewer_permission viewer_is_contributor
-#   authorship_complete commits_read commits_total
+#   authorship_complete commits_read commits_total agent_attribution
 #   base head headOid cross_repository
 #   checks checks_settled threads unresolved_threads unanswered_threads
 #   unanswered_comments unanswered_human unanswered_by unanswered_urls
@@ -189,6 +189,18 @@
 # `edited` is false) against the committer date of the head commit. It is
 # information only and never changes `next`; the prose rendering prints a
 # `body` line when `older_than_head` is true.
+#
+# `agent_attribution` lists the commits that name an AI agent as author or
+# committer, in a trailer (Co-authored-by, Signed-off-by, Assisted-by, a session
+# trailer), in a claude.ai session link or in a "Generated with <agent>" line:
+# {oid, headline, marks}. It is checked only for the repository owners in
+# PR_STATUS_NO_AGENT_ATTRIBUTION (separated by commas or spaces, default
+# "lufox-digital"; set it to your own organisation, or to an empty value to
+# switch the check off), because other projects can require such a line. For
+# any other owner it is null, which means not checked. It never changes `next`;
+# the prose rendering and pr-merge.sh print a warning with the commits. Only
+# the commits that were read are checked: compare commits_read with
+# commits_total. Bots such as Renovate and Dependabot are not agents here.
 #
 # `unanswered_threads` lists resolved GitHub threads without a direct
 # reply by the viewer or PR author. Entries have the same shape as `threads`.
@@ -265,6 +277,10 @@ REPO=""; PR=""; JSON=0; WATCH=0; INTERVAL=20; MAXWAIT=3600; IGNORE=""; THREADS=0
 # --stuck-after value is refused below.
 STUCK_AFTER="${PR_STATUS_STUCK_AFTER_MINUTES:-15}"
 [[ "$STUCK_AFTER" =~ ^[1-9][0-9]*$ ]] || STUCK_AFTER=15
+
+# Repository owners that want no commit naming an AI agent; see
+# agent_attribution in the header. `-`, not `:-`: an empty value is "nobody".
+NO_AGENT_OWNERS="${PR_STATUS_NO_AGENT_ATTRIBUTION-lufox-digital}"
 
 # Every action the watch loop returns on. --ignore-action accepts exactly
 # these: any other value could never have fired the loop, so accepting one
@@ -651,7 +667,9 @@ collect_raw() {
         # not told to approve what they wrote themselves (retro-skill#164);
         # parents: a merge commit brings the base in and holds no code of theirs.
         # totalCount on both says whether the first page held everything.
+        # message, author, committer: who a commit names; see agent_attribution.
         allCommits: commits(first:100){ totalCount nodes{ commit{ oid signature{ isValid }
+          message author{ name email } committer{ name email }
           parents{ totalCount } authors(first:10){ totalCount nodes{ user{ login } } } } } }
         commits(last:1){ nodes{ commit{ oid committedDate statusCheckRollup{ state
           contexts(first:100){ totalCount pageInfo{ hasNextPage endCursor } nodes{
@@ -984,6 +1002,7 @@ evaluate() {
   printf '%s\n' "$gql" "$rules" "$prot" "$runs" \
     | jq -n --argjson ok "$ok" --argjson marker "$marker" --arg marker_path "$QUOTA_MARKER" \
          --slurpfile queue_runs_f "$qf" --slurpfile head_runs_f "$hf" --argjson stuck_after "$STUCK_AFTER" \
+         --arg no_agent_owners "$NO_AGENT_OWNERS" \
          -f "$SCRIPT_DIR/pr-status-evaluate.jq"
   rc=$?
   rm -f "$qf" "$hf"
@@ -1101,6 +1120,10 @@ render() {
      else empty end),
     (if .body_freshness.older_than_head == true then
        "  body        : \(if .body_freshness.edited then "last edited" else "written" end) \(.body_freshness.edited_at), head committed \(.body_freshness.head_committed_at) — re-read the body against the diff"
+     else empty end),
+    (if ((.agent_attribution // [])|length) > 0 then
+       "  attribution : WARNING — \(.agent_attribution|length) commit(s) name an AI agent, and \(.repo|split("/")[0]) wants none; \(if .state == "MERGED" then "they are part of the history now" elif .viewer_is_author then "rewrite them before the merge, afterwards they stay in the history" else "ask the author to rewrite them before the merge, afterwards they stay in the history" end)\(if .commits_total > .commits_read then " (only \(.commits_read) of \(.commits_total) commits were read)" else "" end)",
+       (.agent_attribution[] | "    \(.oid[0:8]) \(.headline) — \(.marks|join(", "))")
      else empty end),
     "  merge       : methods=[\(.merge_methods|join(","))] auto=\(.auto_merge_allowed) queue=\(.queue_active)",
     (if .queue_entry then

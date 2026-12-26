@@ -390,6 +390,20 @@ matches a message body line starting with `gpgsig` and reports an unsigned commi
 as signed. Whether the *host* accepts the key is a separate question, answered
 only by the commits API check above.
 
+## Commits That Name an AI Agent
+
+Some projects require a disclosure line for AI-assisted work, others want no agent in their history. Read the target repository's `AGENTS.md`, `CONTRIBUTING.md` and AI policy first; they decide.
+
+For the owners in `PR_STATUS_NO_AGENT_ATTRIBUTION`, `pr-status.sh` prints an `attribution` line and `pr-merge.sh` a `WARNING` with each commit that names an agent: as author or committer, in a `Co-authored-by`, `Signed-off-by` or `Assisted-by` line, in a session trailer or `claude.ai` session link, or in a "Generated with" line. `pr-status.sh --json` lists them in `agent_attribution` (`null`: this owner is not checked). It is a warning and closes no gate. Renovate, Dependabot and other bots are not agents here.
+
+The variable takes repository owners separated by commas or spaces. Its default is `lufox-digital`, the owner of this skill, so that the check also runs in a fresh environment without any setup; for every other owner the scripts print nothing. Set your own organisation, or an empty value to switch the check off:
+
+```bash
+export PR_STATUS_NO_AGENT_ATTRIBUTION="my-org, my-other-org"
+```
+
+Before the merge the commits can still be rewritten; when the pull request belongs to somebody else, ask its author to do it. Afterwards the lines stay in the history. Only the commits that were read are checked, at most 100 per pull request; for a longer branch the `attribution` line of `pr-status.sh` says how many were read.
+
 ## Atomic Commits
 
 Each commit should be a **single, self-contained logical change** that builds and passes tests independently.

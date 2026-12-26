@@ -93,6 +93,10 @@
 #                                     # never posts; this flag is the one place
 #                                     # the request is written.
 #
+# Commits that name an AI agent, on a repository whose owner wants none, are
+# listed in a warning on stderr; the merge goes on. The owners are configured
+# as for pr-status.sh (PR_STATUS_NO_AGENT_ATTRIBUTION, see its --help).
+#
 # Exit codes: 0 merged (or queued) AND confirmed by reading the PR back.
 # With --wait, 0 also when the PR merged while the gate was being waited for.
 # 1 the gate is shut and nothing was attempted, the pull request is a draft
@@ -230,6 +234,20 @@ command -v gh >/dev/null || die "gh not found"
 command -v jq >/dev/null || die "jq not found"
 [ -x "$SCRIPT_DIR/pr-status.sh" ] || die "pr-status.sh not found next to this script"
 
+# A warning, never a refusal: the commits that name an AI agent on a repository
+# whose owner wants none (agent_attribution of pr-status.sh). Printed again only
+# when a later read of --wait shows other commits.
+ATTRIBUTION_SAID=""
+attribution_warn() {
+  local text
+  text=$(jq -r '(.agent_attribution // []) as $a | select(($a | length) > 0)
+    | "pr-merge: WARNING: \($a | length) commit(s) of \(.repo)#\(.number) name an AI agent, and \(.repo | split("/")[0]) wants none; after the merge they stay in the history:",
+      ($a[] | "    \(.oid[0:8]) \(.headline) — \(.marks | join(", "))")' <<<"$STATUS" 2>/dev/null) || return 0
+  [[ -n "$text" && "$text" != "$ATTRIBUTION_SAID" ]] || return 0
+  ATTRIBUTION_SAID=$text
+  printf '%s\n' "$text" >&2
+}
+
 # A call without a number merges what the current branch stands for, so the
 # commit the caller has checked out must be the one that is merged. Branch and
 # commit are read once, at the start: work in the checkout may go on while
@@ -304,6 +322,7 @@ EOF
   fi
   STATUS=$st; ACTION=$a; WHY=$w; REPO=$r; PR=$p; QUEUE=$q; INQUEUE=$iq
   PRSTATE=$ps; METHODS=$m; CROSS=$c; DRAFT=$d; HEADREF=$h; BASEREF=$b
+  attribution_warn
   unnamed_check
 }
 
