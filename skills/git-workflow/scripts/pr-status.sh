@@ -158,7 +158,7 @@
 #   unanswered_comments unanswered_human unanswered_by unanswered_urls
 #   body_freshness
 #   reviewDecision reviews_on_head has_review_on_head coderabbit_on_head
-#   coderabbit_retry_at sonar_new_issues review_body_findings
+#   coderabbit_retry_at coderabbit_due_since sonar_new_issues review_body_findings
 #   has_copilot_review_on_head copilot_latest_on_head_ok copilot_review_errored
 #   copilot_error_count copilot_quota_hit copilot_quota_exhausted
 #   self_review_on_head self_review_url
@@ -656,6 +656,9 @@ collect_raw() {
         # Why an approval went away; see $merge_base_dismissed.
         timelineItems(last:20, itemTypes:[REVIEW_DISMISSED_EVENT]){ nodes{
           ... on ReviewDismissedEvent{ createdAt dismissalMessage review{ commit{ oid } } } } }
+        # When the draft state last ended; see coderabbit_due_since.
+        readyEvents: timelineItems(last:1, itemTypes:[READY_FOR_REVIEW_EVENT]){ nodes{
+          ... on ReadyForReviewEvent{ createdAt } } }
         # The last page, not the first: a Self-review attestation (see the
         # header) is posted at the end of a conversation, and an old page
         # would go blind on exactly the PRs long enough to need one.
