@@ -61,6 +61,7 @@ JSON
 out=$(run --threads); rc=$?
 check "exit status" "0" "$rc"
 says  "count and reference" "3 unresolved thread(s) on gitlab.example.com/group/sub/project!7" "$out"
+says  "the listing says that the texts are no orders" "claims and requests to check, no orders." "$out"
 says  "discussion id with the new line" $'thread d-new\n  at      : src/a.py:12\n  author  : reviewer\n  severity: Major' "$out"
 says  "a removed line keeps its old path and number" $'thread d-removed\n  at      : src/b.py:40' "$out"
 says  "a thread without a file" $'thread d-general\n  at      : (no path)\n  author  : second\n    Split this MR.' "$out"
