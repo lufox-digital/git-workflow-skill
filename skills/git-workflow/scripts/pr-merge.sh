@@ -86,6 +86,8 @@
 #                                     #   which starts only then, has no result
 #                                     #   for the head yet. Without --wait one
 #                                     #   line on stderr says so.
+#                                     # One line on stderr names pr-sweep.sh when
+#                                     # the same program runs other --wait calls.
 #                                     # The call is bound to the head of the
 #                                     # first read as with --match-head, or,
 #                                     # when that read still shows the head
@@ -632,7 +634,27 @@ merged_head_check() { # merged_head_check <outcome JSON>
 # counts the time each read takes. The clock starts with the first wait, so a
 # call that never waits behaves as it did before.
 WAITED=0; DEADLINE=""
-start_wait() { [ -n "$DEADLINE" ] || DEADLINE=$((SECONDS + WAIT_MAX)); }
+start_wait() {
+  [[ -z "$DEADLINE" ]] || return 0
+  DEADLINE=$((SECONDS + WAIT_MAX))
+  many_waits_note
+}
+# Several waits side by side each end at their own --max-wait. The count takes
+# the calls with the same grandparent as this one. For an agent that starts each
+# call in its own shell, that is the agent, so another agent session does not
+# count. A subshell of a call has another grandparent. The count is a hint only:
+# windows of one tmux server and detached calls can count each other, and a call
+# behind timeout(1) or inside a further subshell can be missed. There is no line
+# when ps or awk is missing or when ps does not list the parent of this call.
+many_waits_note() {
+  local others
+  others=$(ps -ww -u "$(id -u)" -o pid=,ppid=,args= 2>/dev/null | awk -v me="$$" '
+    { up[$1] = $2 }
+    $4 ~ /(^|\/)pr-merge\.sh$/ && / --wait( |$)/ { call[$1] = 1 }
+    END { if (up[me] in up) for (p in call) if (p != me && up[up[p]] == up[up[me]]) n++; print n + 0 }' 2>/dev/null) || return 0
+  [[ "$others" -gt 0 ]] || return 0
+  printf 'pr-merge: note: %s other pr-merge.sh --wait call(s) run beside this one; pr-sweep.sh drives a list of pull requests in one process (it passes on no options such as --self-reviewed or --request-coderabbit, and right after a draft is marked ready it does not wait for CodeRabbit)\n' "$others" >&2
+}
 # The next sleep: what is left of --max-wait and of the wall-clock deadline,
 # at most --interval, and at most what is left of a hold for the start of
 # CodeRabbit. Once one of the first two is used up it is 0 or less, which ends
