@@ -565,6 +565,8 @@ EOF
     die "--self-reviewed refused: the attestation must come from the PR author ($SR_AUTHOR); gh is authenticated as $VIEWER"
   fi
   if [ "$SR_HAVE" != "true" ]; then
+    # The comment is permanent, so a merge that will be refused gets none.
+    step_failures_stop
     # The body states which of the two demands is being satisfied. Writing
     # "unsatisfiable" where the truth is "a review was required and I wrote it"
     # puts a false claim about a bot into permanent pull-request history.

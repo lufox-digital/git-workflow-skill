@@ -522,6 +522,36 @@ out=$(run --wait); rc=$?
 check "exit code" "0" "$rc"
 check "merged once" "1" "$(merges)"
 
+# The attestation is a permanent comment, so a call that will refuse posts none.
+echo "case 22f: --self-reviewed on an annotated check, first read — exit 2, no attestation"
+reset
+st status.json request-review "no review on the head" false null OPEN "$SONAR"
+sed -i 's/"method": "--merge"/"method": "--merge", "reason": "bot-review-unsatisfiable"/; s/"author": "me"/"author": "me", "viewer_is_author": true/' "$STUB_DIR/status.json"
+out=$(run --self-reviewed); rc=$?
+check "exit code" "2" "$rc"
+check "no attestation" "0" "$(grep -c '^pr comment$' "$STUB_DIR/calls.log")"
+says  "names the check" "SonarCloud Code Analysis: Define a constant" "$(cat "$STUB_DIR/err")"
+
+echo "case 22g: as 22f, request-review and the annotation appear while waiting — exit 2, no attestation"
+reset
+st status.1.json await-review "$RWHY"
+st status.json request-review "no review on the head" false null OPEN "$SONAR"
+sed -i 's/"method": "--merge"/"method": "--merge", "reason": "bot-review-unsatisfiable"/; s/"author": "me"/"author": "me", "viewer_is_author": true/' "$STUB_DIR/status.json"
+out=$(run --wait --self-reviewed); rc=$?
+check "exit code" "2" "$rc"
+check "no attestation" "0" "$(grep -c '^pr comment$' "$STUB_DIR/calls.log")"
+
+echo "case 22h: --accept-step-failures attests as before"
+reset
+st status.1.json request-review "no review on the head" false null OPEN "$SONAR"
+sed -i 's/"method": "--merge"/"method": "--merge", "reason": "bot-review-unsatisfiable"/; s/"author": "me"/"author": "me", "viewer_is_author": true/' "$STUB_DIR/status.1.json"
+st status.json merge clean false null OPEN '"head": "feature/x", "base": "main", "self_review_on_head": true, '"$SONAR"
+pr graphql.json MERGED false
+out=$(run --self-reviewed --accept-step-failures); rc=$?
+check "exit code" "0" "$rc"
+check "attestation posted once" "1" "$(grep -c '^pr comment$' "$STUB_DIR/calls.log")"
+check "merged once" "1" "$(merges)"
+
 if [ "$fail" -eq 0 ]; then
     echo "all pass"
 else
