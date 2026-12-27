@@ -468,6 +468,90 @@ check "stop for a reply" "1" "$rc"
 check "no merge or enqueue request" "0" "$(merges)"
 check "no self-review attestation" "0" "$(grep -c '^pr comment' "$STUB_DIR/calls.log" || :)"
 
+# A green check with a failure annotation closes the merge for good, so the wait
+# for the other checks would only delay the refusal.
+SONAR='"checks": {"passed_with_failure": [{"name": "SonarCloud Code Analysis", "message": "Define a constant", "url": null}]}'
+
+echo "case 22: a green check gets a failure annotation while others run — exit 2 at once"
+reset
+st status.1.json wait "$UWHY"
+st status.json wait "$UWHY" false null OPEN "$SONAR"
+out=$(run --wait); rc=$?
+check "exit code" "2" "$rc"
+check "two gate reads" "2" "$(gate_reads)"
+check "slept once" "20" "$(sleeps)"
+check "nothing merged" "0" "$(merges)"
+says  "names the check" "SonarCloud Code Analysis: Define a constant" "$(cat "$STUB_DIR/err")"
+
+echo "case 22b: the annotation is there at the first read — exit 2 without a sleep"
+reset
+st status.json wait "$UWHY" false null OPEN "$SONAR"
+out=$(run --wait); rc=$?
+check "exit code" "2" "$rc"
+check "no sleep" "" "$(sleeps)"
+
+echo "case 22c: --accept-step-failures waits on and merges"
+reset
+st status.1.json wait "$UWHY" false null OPEN "$SONAR"
+st status.json merge clean false null OPEN "$SONAR"', "head": "feature/x", "base": "main"'
+pr graphql.json MERGED false
+out=$(run --wait --accept-step-failures); rc=$?
+check "exit code" "0" "$rc"
+check "merged once" "1" "$(merges)"
+
+echo "case 22d: an entry that is already queued is waited for, annotation or not"
+reset
+st status.json wait "$QWHY" true "$QENTRY" OPEN "$SONAR"
+pr graphql.json MERGED false
+out=$(run --wait); rc=$?
+check "exit code" "0" "$rc"
+says  "reports merged" "745 merged (through the merge queue)" "$out"
+
+# Right after a push that fixes the finding, GitHub can still show the old head
+# with its annotation. The call is for the pushed head, so it waits for that.
+echo "case 22e: the annotation belongs to the head before the push — waits, then merges"
+reset
+st status.1.json wait "$UWHY" false null OPEN "$SONAR"
+sed -i 's/{"action":/{"stale_head": true, "pushed_head": "77aa00ffbeefcafe", "action":/' "$STUB_DIR/status.1.json"
+st status.2.json wait "$UWHY" false null OPEN "$SONAR"
+st status.json merge clean false null OPEN '"head": "feature/x", "base": "main"'
+sed -i 's/"headOid": "499b3ea8deadbeef"/"headOid": "77aa00ffbeefcafe"/' "$STUB_DIR/status.json"
+pr graphql.json MERGED false
+sed -i 's/499b3ea8deadbeef/77aa00ffbeefcafe/' "$STUB_DIR/graphql.json"
+out=$(run --wait); rc=$?
+check "exit code" "0" "$rc"
+check "merged once" "1" "$(merges)"
+
+# The attestation is a permanent comment, so a call that will refuse posts none.
+echo "case 22f: --self-reviewed on an annotated check, first read — exit 2, no attestation"
+reset
+st status.json request-review "no review on the head" false null OPEN "$SONAR"
+sed -i 's/"method": "--merge"/"method": "--merge", "reason": "bot-review-unsatisfiable"/; s/"author": "me"/"author": "me", "viewer_is_author": true/' "$STUB_DIR/status.json"
+out=$(run --self-reviewed); rc=$?
+check "exit code" "2" "$rc"
+check "no attestation" "0" "$(grep -c '^pr comment$' "$STUB_DIR/calls.log")"
+says  "names the check" "SonarCloud Code Analysis: Define a constant" "$(cat "$STUB_DIR/err")"
+
+echo "case 22g: as 22f, request-review and the annotation appear while waiting — exit 2, no attestation"
+reset
+st status.1.json await-review "$RWHY"
+st status.json request-review "no review on the head" false null OPEN "$SONAR"
+sed -i 's/"method": "--merge"/"method": "--merge", "reason": "bot-review-unsatisfiable"/; s/"author": "me"/"author": "me", "viewer_is_author": true/' "$STUB_DIR/status.json"
+out=$(run --wait --self-reviewed); rc=$?
+check "exit code" "2" "$rc"
+check "no attestation" "0" "$(grep -c '^pr comment$' "$STUB_DIR/calls.log")"
+
+echo "case 22h: --accept-step-failures attests as before"
+reset
+st status.1.json request-review "no review on the head" false null OPEN "$SONAR"
+sed -i 's/"method": "--merge"/"method": "--merge", "reason": "bot-review-unsatisfiable"/; s/"author": "me"/"author": "me", "viewer_is_author": true/' "$STUB_DIR/status.1.json"
+st status.json merge clean false null OPEN '"head": "feature/x", "base": "main", "self_review_on_head": true, '"$SONAR"
+pr graphql.json MERGED false
+out=$(run --self-reviewed --accept-step-failures); rc=$?
+check "exit code" "0" "$rc"
+check "attestation posted once" "1" "$(grep -c '^pr comment$' "$STUB_DIR/calls.log")"
+check "merged once" "1" "$(merges)"
+
 if [ "$fail" -eq 0 ]; then
     echo "all pass"
 else

@@ -570,8 +570,15 @@ seen; on a run with many warnings, read its annotations yourself before
 merging. `pr-status.sh` lists such checks in
 `checks.passed_with_failure` ({name, message, url}) and prints a `step failed`
 line; NEXT is unchanged. `pr-merge.sh` refuses the merge with exit 2 and names
-each check. Read the run, fix what the step asked for, or merge with
-`--accept-step-failures` when the failure is accepted.
+each check; with `--wait` it does so at the first read that shows the check,
+while other checks still run. Read the run, fix what the step asked for, or merge
+with `--accept-step-failures` when the failure is accepted.
+
+**Do not filter the prose of `pr-status.sh` down to checks, threads and NEXT.**
+The lines `sonar` and `step failed` report findings that NEXT does not name. On `lufox-digital/t3x-nr-mcp-agent#422` a `grep` for the usual lines hid
+two SonarCloud findings until the last test job had ended, and the fix started all
+checks again. Read the whole output, or read `sonar_new_issues` and
+`checks.passed_with_failure` from `--json`.
 
 When *both* reviewers are walled — Copilot out of monthly quota, CodeRabbit rate
 limited — no bot review is obtainable and the documented path is to read the diff

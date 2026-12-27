@@ -40,7 +40,9 @@
 #                                     # continue-on-error failed. The operator
 #                                     # has read the run and accepts it.
 #                                     # Without the flag the merge is refused
-#                                     # (exit 2) with each check and message.
+#                                     # (exit 2) with each check and message,
+#                                     # with --wait at the first read that
+#                                     # shows it.
 #   pr-merge.sh -R owner/repo 123 --match-head SHA
 #                                     # merge only while SHA (40 characters) is
 #                                     # the head of the pull request; any other
@@ -131,7 +133,9 @@
 # out.
 # 2 an error — usage, lookup, the merge call itself failed, or it exited 0
 # while nothing merged and nothing entered the queue; a merge that would close
-# stacked pull requests (see --retarget-stacked); with --match-head or --wait
+# stacked pull requests (see --retarget-stacked); a green check carries a
+# failure annotation (see --accept-step-failures; with --wait at the first read
+# that shows it); with --match-head or --wait
 # also: the head is not the one the call is bound to, or the PR merged at
 # another head; with --wait also: the last
 # read of the gate or of the PR failed when --max-wait ran out; with
@@ -453,6 +457,31 @@ draft_stop() {
   exit 1
 }
 
+# A step under continue-on-error that fails leaves its check green, and only a
+# failure annotation on the run says so. agent-system-evals#132 nearly merged
+# without the version bump its advisory check had asked for. --wait calls this at
+# every read too: SonarCloud annotates some of its open issues with the level
+# failure, often long before the last test job ends.
+step_failures_stop() {
+  local failures
+  [[ "$ACCEPT_STEP_FAILURES" != "1" ]] || return 0
+  # Right after a push GitHub can still show the old head (see bind_wait_head).
+  # Its annotations say nothing about the pushed one.
+  if [[ -n "$STALE_FROM" ]] && jq -e --arg old "$STALE_FROM" '.headOid == $old' <<<"$STATUS" >/dev/null; then
+    return 0
+  fi
+  failures=$(jq -r '(.checks.passed_with_failure // [])[] | "    \(.name): \(.message)\(if .url then " (\(.url))" else "" end)"' <<<"$STATUS") \
+    || die "pr-status.sh returned unexpected JSON"
+  [[ -n "$failures" ]] || return 0
+  {
+    printf 'pr-merge: not merging %s#%s — these checks passed, but their run carries a failure annotation (for example a step under continue-on-error that failed):\n' "$REPO" "$PR"
+    printf '%s\n' "$failures"
+    printf '  Read each run. If the failures are accepted, run this script again with --accept-step-failures.\n'
+  } >&2
+  # 2: waiting does not change a finished run.
+  exit 2
+}
+
 read_status
 if [[ "$UNNAMED" == "1" ]]; then
   # pr-status.sh accepts such a call only on GH_HOST, or on github.com without
@@ -536,6 +565,8 @@ EOF
     die "--self-reviewed refused: the attestation must come from the PR author ($SR_AUTHOR); gh is authenticated as $VIEWER"
   fi
   if [ "$SR_HAVE" != "true" ]; then
+    # The comment is permanent, so a merge that will be refused gets none.
+    step_failures_stop
     # The body states which of the two demands is being satisfied. Writing
     # "unsatisfiable" where the truth is "a review was required and I wrote it"
     # puts a false claim about a bot into permanent pull-request history.
@@ -945,6 +976,7 @@ if [ "$WAIT" = "1" ] && [ "$DRY" != "1" ] && gate_waitable && [ "$INQUEUE" != "t
   while :; do
     if [ "$gate_ok" = "1" ]; then
       gate_waitable && [ "$INQUEUE" != "true" ] || break
+      step_failures_stop
       if [ "$ACTION: $WHY" != "$shown" ]; then
         shown="$ACTION: $WHY"
         printf 'pr-merge: waiting on %s#%s — %s\n' "$REPO" "$PR" "$shown" >&2
@@ -1178,21 +1210,8 @@ if [ -n "$STACKED" ] || [ -n "$STACKED_UNKNOWN" ]; then
   fi
 fi
 
-# A step under continue-on-error that fails leaves its check green, and only a
-# failure annotation on the run says so. agent-system-evals#132 nearly merged
-# without the version bump its advisory check had asked for. Before any
-# retarget, so a refusal changes nothing.
-STEP_FAILURES=$(jq -r '(.checks.passed_with_failure // [])[] | "    \(.name): \(.message)\(if .url then " (\(.url))" else "" end)"' <<<"$STATUS") \
-  || die "pr-status.sh returned unexpected JSON"
-if [ -n "$STEP_FAILURES" ] && [ "$ACCEPT_STEP_FAILURES" != "1" ]; then
-  {
-    printf 'pr-merge: not merging %s#%s — these checks passed, but their run carries a failure annotation (for example a step under continue-on-error that failed):\n' "$REPO" "$PR"
-    printf '%s\n' "$STEP_FAILURES"
-    printf '  Read each run. If the failures are accepted, run this script again with --accept-step-failures.\n'
-  } >&2
-  # 2: waiting does not change a finished run.
-  exit 2
-fi
+# Before any retarget, so a refusal changes nothing.
+step_failures_stop
 
 if [ "${#RETARGET_CMDS[@]}" -gt 0 ]; then
   for child in "${RETARGET_CMDS[@]}"; do
