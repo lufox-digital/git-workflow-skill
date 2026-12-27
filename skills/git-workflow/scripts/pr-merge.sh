@@ -194,8 +194,8 @@ need() { [ $# -ge 2 ] && [ -n "${2:-}" ] || die "$1 requires a value"; }
 # Claude Code keeps replaced plugin versions beside the installed one and marks
 # them with .orphaned_at. A session that still holds the path of such a copy
 # would merge through a gate that lacks the checks added since, so a replaced
-# copy hands the call to the newest version that is not marked. --version and
-# --help answer for the copy that was called.
+# copy hands the call to the newest version that is not marked. --version or
+# --help as the first argument answers for the copy that was called.
 run_installed_copy() {
   local root dir version own new="" script
   root="$(cd "$SCRIPT_DIR/../../.." 2>/dev/null && pwd)" || return 0
@@ -213,8 +213,8 @@ run_installed_copy() {
   printf 'pr-merge: version %s was replaced; running the installed %s: %s\n' "$own" "$new" "$script" >&2
   exec bash "$script" "$@"
 }
-case " $* " in
-  *" --version "*|*" --help "*|*" -h "*) ;;
+case "${1:-}" in
+  --version|-h|--help) ;;
   *) run_installed_copy "$@" ;;
 esac
 

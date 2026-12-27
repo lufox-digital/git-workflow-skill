@@ -72,6 +72,12 @@ check "--version does not hand over" 0 "$(grep -c '^ran' <<<"$out")"
 check "--version exits 0" 0 "$rc"
 call 1.8.0 --help
 check "--help does not hand over" 0 "$(grep -c '^ran' <<<"$out")"
+call 1.8.0 -h
+check "-h does not hand over" 0 "$(grep -c '^ran' <<<"$out")"
+call 1.8.0 -R --help -R o/r 7
+check "--help as a value hands over" "ran 1.10.0 [-R] [--help] [-R] [o/r] [7]" "$out"
+call 1.8.0 'https://github.com/o/r/pull/7?x= --version '
+check "--version inside an argument hands over" "ran 1.10.0 [https://github.com/o/r/pull/7?x= --version ]" "$out"
 
 echo "case 5: these copies run themselves (an unknown flag shows it)"
 own() { # own <name> <version>
