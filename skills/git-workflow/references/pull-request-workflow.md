@@ -52,6 +52,10 @@ host both scripts exit 2 before a call. A number and `owner/repo#123` are read o
 `GH_HOST`, or without it on the default host of `gh` (the only host it is logged
 in to, else github.com), not on the host of the checkout's remote.
 
+`pr-merge.sh` refuses a repository whose description contains `mirror of`: a merge
+there gives the copy a commit that its source does not have, and the push mirror
+of that branch stops. Make the change in the source.
+
 On GitHub, with repository and number given, usually two API calls (a third,
 admin-only, when the PR is `BLOCKED` or a review is demanded — it reads
 classic branch protection, whose review gates like `require_last_push_approval`

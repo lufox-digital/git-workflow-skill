@@ -486,6 +486,17 @@ draft_stop() {
   exit 1
 }
 
+# A merge in a copy that another forge pushes to gives its branch a commit the
+# source does not have, and the push mirror stops there.
+mirror_stop() {
+  local text
+  text=$(jq -r '(.repo_description // "") | gsub("[[:cntrl:]]"; " ")' <<<"$STATUS")
+  [[ "$text" =~ (^|[^[:alnum:]])[Mm]irror\ of\  ]] || return 0
+  printf 'pr-merge: not merging %s#%s — the repository is a mirror; make the change in its source. Its description: %s\n' \
+    "$REPO" "$PR" "$text" >&2
+  exit 1
+}
+
 # A step under continue-on-error that fails leaves its check green, and only a
 # failure annotation on the run says so. agent-system-evals#132 nearly merged
 # without the version bump its advisory check had asked for. --wait calls this at
@@ -520,6 +531,7 @@ if [[ "$UNNAMED" == "1" ]]; then
     "$REPO" "$PR" "$(jq -r '(.title // "") | gsub("[[:cntrl:]]"; " ")' <<<"$STATUS")" >&2
 fi
 draft_stop
+mirror_stop
 
 # --self-reviewed clears a review demand that the author may satisfy in person.
 # Two refusals qualify: `review-required`, where the policy wants a review and
