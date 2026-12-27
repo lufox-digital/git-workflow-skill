@@ -3473,7 +3473,9 @@ bottom-up — but two GitHub behaviours break the naive loop:
    reads that setting when open pull requests are based on the head branch:
    it refuses the merge (exit 2) and prints one `gh pr edit <n> --base <base>`
    per child, or with `--retarget-stacked` retargets them to the merged pull
-   request's base, reads each base back, and then merges. A merge through a
+   request's base, reads each base back, and then merges. With `--wait` it
+   refuses before the first wait, so retarget the children and run the same
+   command again. A merge through a
    merge queue is checked the same way, because whether the queue deletes the
    branch is not documented. A head branch whose deletion is restricted (a
    ruleset `deletion` rule, or classic protection with deletions off, as for a

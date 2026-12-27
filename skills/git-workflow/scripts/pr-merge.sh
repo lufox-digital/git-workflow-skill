@@ -969,8 +969,149 @@ self_review_due() {
     and (((.headOid // "") == $start) == ($want == "same"))' >/dev/null 2>&1
 }
 
+# A merge queue rejects --delete-branch outright; whether the branch is deleted
+# after a queued merge depends on delete_branch_on_merge (read below). On a pull
+# request from a FORK the head branch is not ours to delete: `gh` happily deletes it when the token carries push rights
+# through maintainerCanModify, and the contributor loses the branch their work
+# is on — the one case where the flag destroys somebody else's state rather
+# than tidying our own.
+# Third case: the head branch is the BASE of another open pull request. Deleting
+# it CLOSES that pull request — and a closed pull request's base cannot be
+# retargeted, so recovery is pushing the branch back, reopening, retargeting and
+# deleting again, in that order. (GitHub documents retargeting dependent pull
+# requests when a merged head branch is deleted; on
+# netresearch/ldap-selfservice-password-changer#685 it closed instead, so the
+# branch is kept rather than the documented behaviour trusted.)
+#
+# An empty answer from a FAILED query would look exactly like "nothing is
+# stacked", so the query's exit status decides, and a failure keeps the branch.
+#
+# --wait calls this before the first wait too: the refusal does not depend on
+# the checks, and two calls sat out the checks of
+# lufox-digital/t3x-lf-http-guard#83 and #90 before it came (2026-12-26).
+TMPERR=$(mktemp)
+trap 'rm -f "$TMPERR"' EXIT
+stacked_gate() {
+  STACKED=""
+  STACKED_UNKNOWN=""
+  RETARGET_CMDS=()
+  # The query also runs for a merge queue. The queue never takes --delete-branch,
+  # but whether delete_branch_on_merge (below) deletes the branch after a queued
+  # merge is not documented, so the queue is treated like a direct merge: a
+  # refusal that was not needed costs a retarget, a merge that closes the
+  # children cannot be undone.
+  if [ "$CROSS" != "true" ]; then
+    if [ -z "$HEADREF" ]; then
+      # Nothing to ask about: an older pr-status.sh that does not report the head
+      # branch leaves the same doubt a failed query does, and is answered the
+      # same way.
+      STACKED_UNKNOWN="pr-status.sh reported no head branch"
+    # --limit: gh pr list stops at 30 by default, and a child past the limit
+    # would be neither retargeted nor named.
+    elif ! STACKED=$(gh pr list --repo "$REPO" --base "$HEADREF" --state open --limit 1000 \
+        --json number --jq '[.[].number | "#" + tostring] | join(" ")' 2>"$TMPERR"); then
+      STACKED=""
+      STACKED_UNKNOWN=$(tr '\n' ' ' < "$TMPERR")
+      [ -n "$STACKED_UNKNOWN" ] || STACKED_UNKNOWN="gh pr list failed"
+    fi
+  fi
+
+  # Withholding --delete-branch keeps nothing when the repository deletes merged
+  # head branches itself: with delete_branch_on_merge on, GitHub deletes the
+  # branch whatever the flag says, and every open pull request based on it is
+  # closed (#460). So when anything is, or may be, stacked on this branch, the
+  # setting decides. A failed read of the setting is not "off".
+  if [ -n "$STACKED" ] || [ -n "$STACKED_UNKNOWN" ]; then
+    # GraphQL, not REST: repos/<o>/<r> leaves delete_branch_on_merge out for a
+    # caller without admin rights, while deleteBranchOnMerge answers at read
+    # permission.
+    # shellcheck disable=SC2016  # $owner/$name are GraphQL variables, not shell
+    AUTODEL=$(gh api graphql -f owner="${REPO%%/*}" -f name="${REPO##*/}" -f query='
+      query($owner:String!,$name:String!){ repository(owner:$owner,name:$name){ deleteBranchOnMerge } }' \
+      --jq '.data.repository.deleteBranchOnMerge' 2>"$TMPERR") \
+      || die "could not read delete_branch_on_merge of $REPO, so whether merging deletes $HEADREF is unknown: $(tr '\n' ' ' < "$TMPERR")"
+    # Only a literal answer counts: `null` or an empty line is not "off".
+    case "$AUTODEL" in
+      true|false) ;;
+      *) die "delete_branch_on_merge of $REPO read as '${AUTODEL}', neither true nor false, so whether merging deletes $HEADREF is unknown" ;;
+    esac
+    # A deletion rule (rulesets) or classic protection with allow_deletions off
+    # keeps the branch from being deleted automatically: then its children need
+    # nothing (develop -> main in git-flow). "protected" alone is not that: a
+    # ruleset that only requires checks also makes a branch protected.
+    # rules/branches answers at read permission; classic protection only to an
+    # admin, so for a protected head whose classic protection cannot be read the
+    # outcome is unknown, and nothing is merged or retargeted on a guess.
+    HEADKEPT=""
+    if [ "$AUTODEL" = "true" ] && [ -n "$HEADREF" ]; then
+      HEADENC=$(printf '%s' "$HEADREF" | jq -sRr @uri)
+      DELRULE=$(gh api "repos/$REPO/rules/branches/$HEADENC" --paginate \
+          --jq '[.[] | select(.type == "deletion")] | length' 2>"$TMPERR") \
+        || die "could not read the rules of $HEADREF, so whether merging deletes it is unknown: $(tr '\n' ' ' < "$TMPERR")"
+      if [ "$(printf '%s\n' "$DELRULE" | awk '{s += $1} END {print s + 0}')" -gt 0 ]; then
+        HEADKEPT="a deletion rule"
+      else
+        HEADPROT=$(gh api "repos/$REPO/branches/$HEADENC" --jq .protected 2>"$TMPERR") \
+          || die "could not read whether $HEADREF is protected, so whether merging deletes it is unknown: $(tr '\n' ' ' < "$TMPERR")"
+        if [ "$HEADPROT" = "true" ]; then
+          if ALLOWDEL=$(gh api "repos/$REPO/branches/$HEADENC/protection" --jq '.allow_deletions.enabled' 2>"$TMPERR"); then
+            case "$ALLOWDEL" in
+              false) HEADKEPT="classic branch protection" ;;
+              true) ;;
+              *) die "the classic protection of $HEADREF read allow_deletions as '${ALLOWDEL}'" ;;
+            esac
+          elif grep -q 'Branch not protected' "$TMPERR"; then
+            # Protected by a ruleset only, and no deletion rule (read above):
+            # nothing keeps the branch.
+            :
+          else
+            if [ -n "$STACKED_UNKNOWN" ]; then
+              die "not merging: $HEADREF is protected, whether its protection forbids deletion could not be read (classic protection needs admin rights), and the pull requests based on it could not be listed: $STACKED_UNKNOWN"
+            fi
+            die "not merging: $HEADREF is protected, and whether its protection forbids deletion could not be read (classic protection needs admin rights). If it does, merge by hand; if not, retarget $STACKED to $BASEREF first."
+          fi
+        elif [ "$HEADPROT" != "false" ]; then
+          die "the protection of $HEADREF read as '${HEADPROT}', neither true nor false"
+        fi
+      fi
+      [ -n "$HEADKEPT" ] && AUTODEL=kept
+    fi
+    if [ "$AUTODEL" = "true" ]; then
+      if [ -n "$STACKED_UNKNOWN" ]; then
+        die "not merging: $REPO deletes merged head branches (delete_branch_on_merge: true), and whether open pull requests are based on ${HEADREF:-(unknown)} could not be checked: $STACKED_UNKNOWN"
+      fi
+      [ -n "$BASEREF" ] || die "pr-status.sh reported no base branch, so the stacked pull requests ($STACKED) have no retarget target"
+      for child in $STACKED; do
+        RETARGET_CMDS+=("${child#\#}")
+      done
+      if [ "$RETARGET" != "1" ]; then
+        {
+          printf 'pr-merge: not merging %s#%s — %s deletes merged head branches (delete_branch_on_merge: true),\n' "$REPO" "$PR" "$REPO"
+          printf '  which would close the open pull requests based on %s: %s.\n' "$HEADREF" "$STACKED"
+          printf '  Retarget them first:\n'
+          # %q: the base branch name is remote data, and this line is meant to
+          # be pasted into a shell.
+          for child in "${RETARGET_CMDS[@]}"; do
+            printf '    '; printf '%q ' gh pr edit "$child" --repo "$REPO" --base "$BASEREF"; printf '\n'
+          done
+          printf '  or run this script again with --retarget-stacked, which does that before merging.\n'
+        } >&2
+        # 2, not 1: waiting does not open this gate, so a sweep that retries
+        # exit 1 on its next pass would wait out its whole timeout in silence.
+        exit 2
+      fi
+    fi
+  fi
+}
+
 cr_read; cr_draft_note
 if [ "$WAIT" = "1" ] && [ "$DRY" != "1" ] && gate_waitable && [ "$INQUEUE" != "true" ]; then
+  # Only a list that names a pull request ends the call here. A failed read is
+  # left to the check after the wait, so that it cannot end a long wait early.
+  if [[ -n "$HEADREF" ]] \
+     && [[ -n "$(gh pr list --repo "$REPO" --base "$HEADREF" --state open --limit 1 --json number --jq '.[].number' 2>/dev/null)" ]]; then
+    stacked_gate
+  fi
   start_wait
   gate_ok=1; shown=""
   while :; do
@@ -1081,134 +1222,7 @@ if [ -z "$METHOD" ]; then
   esac
 fi
 
-# A merge queue rejects --delete-branch outright; whether the branch is deleted
-# after a queued merge depends on delete_branch_on_merge (read below). On a pull
-# request from a FORK the head branch is not ours to delete: `gh` happily deletes it when the token carries push rights
-# through maintainerCanModify, and the contributor loses the branch their work
-# is on — the one case where the flag destroys somebody else's state rather
-# than tidying our own.
-# Third case: the head branch is the BASE of another open pull request. Deleting
-# it CLOSES that pull request — and a closed pull request's base cannot be
-# retargeted, so recovery is pushing the branch back, reopening, retargeting and
-# deleting again, in that order. (GitHub documents retargeting dependent pull
-# requests when a merged head branch is deleted; on
-# netresearch/ldap-selfservice-password-changer#685 it closed instead, so the
-# branch is kept rather than the documented behaviour trusted.)
-#
-# An empty answer from a FAILED query would look exactly like "nothing is
-# stacked", so the query's exit status decides, and a failure keeps the branch.
-STACKED=""
-STACKED_UNKNOWN=""
-TMPERR=$(mktemp)
-trap 'rm -f "$TMPERR"' EXIT
-# The query also runs for a merge queue. The queue never takes --delete-branch,
-# but whether delete_branch_on_merge (below) deletes the branch after a queued
-# merge is not documented, so the queue is treated like a direct merge: a
-# refusal that was not needed costs a retarget, a merge that closes the
-# children cannot be undone.
-if [ "$CROSS" != "true" ]; then
-  if [ -z "$HEADREF" ]; then
-    # Nothing to ask about: an older pr-status.sh that does not report the head
-    # branch leaves the same doubt a failed query does, and is answered the
-    # same way.
-    STACKED_UNKNOWN="pr-status.sh reported no head branch"
-  # --limit: gh pr list stops at 30 by default, and a child past the limit
-  # would be neither retargeted nor named.
-  elif ! STACKED=$(gh pr list --repo "$REPO" --base "$HEADREF" --state open --limit 1000 \
-      --json number --jq '[.[].number | "#" + tostring] | join(" ")' 2>"$TMPERR"); then
-    STACKED=""
-    STACKED_UNKNOWN=$(tr '\n' ' ' < "$TMPERR")
-    [ -n "$STACKED_UNKNOWN" ] || STACKED_UNKNOWN="gh pr list failed"
-  fi
-fi
-
-# Withholding --delete-branch keeps nothing when the repository deletes merged
-# head branches itself: with delete_branch_on_merge on, GitHub deletes the
-# branch whatever the flag says, and every open pull request based on it is
-# closed (#460). So when anything is, or may be, stacked on this branch, the
-# setting decides. A failed read of the setting is not "off".
-RETARGET_CMDS=()
-if [ -n "$STACKED" ] || [ -n "$STACKED_UNKNOWN" ]; then
-  # GraphQL, not REST: repos/<o>/<r> leaves delete_branch_on_merge out for a
-  # caller without admin rights, while deleteBranchOnMerge answers at read
-  # permission.
-  # shellcheck disable=SC2016  # $owner/$name are GraphQL variables, not shell
-  AUTODEL=$(gh api graphql -f owner="${REPO%%/*}" -f name="${REPO##*/}" -f query='
-    query($owner:String!,$name:String!){ repository(owner:$owner,name:$name){ deleteBranchOnMerge } }' \
-    --jq '.data.repository.deleteBranchOnMerge' 2>"$TMPERR") \
-    || die "could not read delete_branch_on_merge of $REPO, so whether merging deletes $HEADREF is unknown: $(tr '\n' ' ' < "$TMPERR")"
-  # Only a literal answer counts: `null` or an empty line is not "off".
-  case "$AUTODEL" in
-    true|false) ;;
-    *) die "delete_branch_on_merge of $REPO read as '${AUTODEL}', neither true nor false, so whether merging deletes $HEADREF is unknown" ;;
-  esac
-  # A deletion rule (rulesets) or classic protection with allow_deletions off
-  # keeps the branch from being deleted automatically: then its children need
-  # nothing (develop -> main in git-flow). "protected" alone is not that: a
-  # ruleset that only requires checks also makes a branch protected.
-  # rules/branches answers at read permission; classic protection only to an
-  # admin, so for a protected head whose classic protection cannot be read the
-  # outcome is unknown, and nothing is merged or retargeted on a guess.
-  HEADKEPT=""
-  if [ "$AUTODEL" = "true" ] && [ -n "$HEADREF" ]; then
-    HEADENC=$(printf '%s' "$HEADREF" | jq -sRr @uri)
-    DELRULE=$(gh api "repos/$REPO/rules/branches/$HEADENC" --paginate \
-        --jq '[.[] | select(.type == "deletion")] | length' 2>"$TMPERR") \
-      || die "could not read the rules of $HEADREF, so whether merging deletes it is unknown: $(tr '\n' ' ' < "$TMPERR")"
-    if [ "$(printf '%s\n' "$DELRULE" | awk '{s += $1} END {print s + 0}')" -gt 0 ]; then
-      HEADKEPT="a deletion rule"
-    else
-      HEADPROT=$(gh api "repos/$REPO/branches/$HEADENC" --jq .protected 2>"$TMPERR") \
-        || die "could not read whether $HEADREF is protected, so whether merging deletes it is unknown: $(tr '\n' ' ' < "$TMPERR")"
-      if [ "$HEADPROT" = "true" ]; then
-        if ALLOWDEL=$(gh api "repos/$REPO/branches/$HEADENC/protection" --jq '.allow_deletions.enabled' 2>"$TMPERR"); then
-          case "$ALLOWDEL" in
-            false) HEADKEPT="classic branch protection" ;;
-            true) ;;
-            *) die "the classic protection of $HEADREF read allow_deletions as '${ALLOWDEL}'" ;;
-          esac
-        elif grep -q 'Branch not protected' "$TMPERR"; then
-          # Protected by a ruleset only, and no deletion rule (read above):
-          # nothing keeps the branch.
-          :
-        else
-          if [ -n "$STACKED_UNKNOWN" ]; then
-            die "not merging: $HEADREF is protected, whether its protection forbids deletion could not be read (classic protection needs admin rights), and the pull requests based on it could not be listed: $STACKED_UNKNOWN"
-          fi
-          die "not merging: $HEADREF is protected, and whether its protection forbids deletion could not be read (classic protection needs admin rights). If it does, merge by hand; if not, retarget $STACKED to $BASEREF first."
-        fi
-      elif [ "$HEADPROT" != "false" ]; then
-        die "the protection of $HEADREF read as '${HEADPROT}', neither true nor false"
-      fi
-    fi
-    [ -n "$HEADKEPT" ] && AUTODEL=kept
-  fi
-  if [ "$AUTODEL" = "true" ]; then
-    if [ -n "$STACKED_UNKNOWN" ]; then
-      die "not merging: $REPO deletes merged head branches (delete_branch_on_merge: true), and whether open pull requests are based on ${HEADREF:-(unknown)} could not be checked: $STACKED_UNKNOWN"
-    fi
-    [ -n "$BASEREF" ] || die "pr-status.sh reported no base branch, so the stacked pull requests ($STACKED) have no retarget target"
-    for child in $STACKED; do
-      RETARGET_CMDS+=("${child#\#}")
-    done
-    if [ "$RETARGET" != "1" ]; then
-      {
-        printf 'pr-merge: not merging %s#%s — %s deletes merged head branches (delete_branch_on_merge: true),\n' "$REPO" "$PR" "$REPO"
-        printf '  which would close the open pull requests based on %s: %s.\n' "$HEADREF" "$STACKED"
-        printf '  Retarget them first:\n'
-        # %q: the base branch name is remote data, and this line is meant to
-        # be pasted into a shell.
-        for child in "${RETARGET_CMDS[@]}"; do
-          printf '    '; printf '%q ' gh pr edit "$child" --repo "$REPO" --base "$BASEREF"; printf '\n'
-        done
-        printf '  or run this script again with --retarget-stacked, which does that before merging.\n'
-      } >&2
-      # 2, not 1: waiting does not open this gate, so a sweep that retries
-      # exit 1 on its next pass would wait out its whole timeout in silence.
-      exit 2
-    fi
-  fi
-fi
+stacked_gate
 
 # Before any retarget, so a refusal changes nothing.
 step_failures_stop
