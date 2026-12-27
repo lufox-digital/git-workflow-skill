@@ -1106,11 +1106,15 @@ stacked_gate() {
 
 cr_read; cr_draft_note
 if [ "$WAIT" = "1" ] && [ "$DRY" != "1" ] && gate_waitable && [ "$INQUEUE" != "true" ]; then
-  # Only a list that names a pull request ends the call here. A failed read is
-  # left to the check after the wait, so that it cannot end a long wait early.
+  # A failed read is left to the check after the wait, so that it cannot end a
+  # long wait early.
   if [[ -n "$HEADREF" ]] \
      && [[ -n "$(gh pr list --repo "$REPO" --base "$HEADREF" --state open --limit 1 --json number --jq '.[].number' 2>/dev/null)" ]]; then
-    stacked_gate
+    # In a subshell: only the refusal that names the pull requests ends the
+    # call here. Every other exit of the gate is a read that failed.
+    EARLY=$( (stacked_gate) 2>&1 ) || case "$EARLY" in
+      *"which would close the open pull requests based on"*) printf '%s\n' "$EARLY" >&2; exit 2 ;;
+    esac
   fi
   start_wait
   gate_ok=1; shown=""

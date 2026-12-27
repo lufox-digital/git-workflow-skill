@@ -351,7 +351,17 @@ for variant in "off|#108|false|" "none||true|" "retarget|#108|true|--retarget-st
 done
 says     "retarget: each child once" "count=1" "count=$(grep -c '^pr edit 108' "$STUB_DIR/gh-args")"
 
-echo "case 14c: a failed list does not end the wait early"
+echo "case 14c: a read that fails inside the early check does not end the wait"
+# The repository deletes merged branches, and its rules cannot be read at first.
+make_gh_stub '#108' 0 '' true
+# shellcheck disable=SC2016  # the inserted line belongs to the stub
+sed -i '2a if [ "$1" = "api" ] \&\& [[ "$2" = repos/o/r/rules/* ]] \&\& [ ! -f "'"$STUB_DIR"'/sleeps" ]; then echo "gh: HTTP 502" >\&2; exit 1; fi' "$STUB_DIR/gh"
+out=$(wait_run); rc=$?; err=$(cat "$STUB_DIR/err")
+says     "waits"                     "slept=yes"                          "slept=$(slept)"
+says     "refuses after the wait"    "rc=2"                               "rc=$rc"
+says     "names the dependent PR"    "gh pr edit 108 --repo o/r --base main" "$err"
+
+echo "case 14d: a failed list does not end the wait early"
 make_gh_stub '' 1 'gh: HTTP 502' false
 out=$(wait_run); rc=$?
 says     "waits"                     "slept=yes"                          "slept=$(slept)"
