@@ -78,7 +78,7 @@ if [ "\$1" = "api" ] && [ "\$2" = "graphql" ] && printf '%s' "\$*" | grep -q del
   exit ${5:-0}
 fi
 if [ "\$1" = "api" ] && [ "\$2" = "graphql" ]; then
-  printf '%s' '{"data":{"repository":{"pullRequest":{"state":"MERGED","isInMergeQueue":false,"autoMergeRequest":null}}}}'
+  printf '%s' '{"data":{"repository":{"pullRequest":{"state":"MERGED","headRefOid":"deadbeefcafe0000","isInMergeQueue":false,"autoMergeRequest":null}}}}'
   exit 0
 fi
 if [ "\$1" = "api" ] && [ "\$2" = "repos/o/r/rules/branches/feature%2Fbase-of-another" ]; then
@@ -310,6 +310,62 @@ echo "case 13e: protected by a ruleset without a deletion rule (no classic prote
 make_gh_stub '#108' 0 '' true
 out=$(STUB_PROTECTED=true STUB_DELRULE=0 STUB_ALLOWDEL=none run_flag); rc=$?
 says     "retargets"                 "gh pr edit 108 --repo o/r --base main" "$out"
+
+# lufox-digital/t3x-lf-http-guard#83 and #90 (2026-12-26): --wait sat out the
+# checks before it named the pull request that was based on the branch.
+# wait_run: --wait with a gate that answers wait once and merge afterwards.
+wait_run() {
+    cat > "$STUB_DIR/pr-status.sh" <<STATUS
+#!/usr/bin/env bash
+echo x >> "$STUB_DIR/reads"
+if [ "\$(wc -l < "$STUB_DIR/reads")" -gt 1 ]; then next='"merge", "why": "clean", "method": "--merge"'
+else next='"wait", "why": "3 check(s) still running"'; fi
+printf '{"repo":"o/r","number":107,"state":"OPEN","queue_active":false,"merge_methods":["merge"],"cross_repository":%s,"head":"feature/base-of-another","base":"main","headOid":"deadbeefcafe0000","author":"a-maintainer","author_is_bot":false,"self_review_on_head":true,"next":{"action":%s}}\n' "\${STUB_CROSS:-false}" "\$next"
+STATUS
+    chmod +x "$STUB_DIR/pr-status.sh"
+    # shellcheck disable=SC2016  # $1 belongs to the stub
+    printf '#!/usr/bin/env bash\necho "$1" >> "%s/sleeps"\n' "$STUB_DIR" > "$STUB_DIR/sleep"
+    chmod +x "$STUB_DIR/sleep"
+    rm -f "$STUB_DIR/reads" "$STUB_DIR/sleeps"
+    PATH="$STUB_DIR:$PATH" "$SCRIPT" -R o/r 107 --wait "$@" 2>"$STUB_DIR/err"
+}
+slept() { [[ -f "$STUB_DIR/sleeps" ]] && echo yes || echo no; }
+
+echo "case 14: --wait names the dependent pull request before the first wait"
+make_gh_stub '#108' 0 '' true
+out=$(wait_run); rc=$?; err=$(cat "$STUB_DIR/err")
+says     "exits 2"                   "rc=2"                               "rc=$rc"
+says     "does not wait"             "slept=no"                           "slept=$(slept)"
+says     "names the dependent PR"    "gh pr edit 108 --repo o/r --base main" "$err"
+says_not "does not merge"            "pr merge"                           "$(cat "$STUB_DIR/gh-args")"
+
+echo "case 14b: the wait goes on where the branch survives, nothing is stacked, or the caller retargets"
+for variant in "off|#108|false|" "none||true|" "retarget|#108|true|--retarget-stacked"; do
+    IFS='|' read -r name list autodel flag <<<"$variant"
+    make_gh_stub "$list" 0 '' "$autodel"
+    # shellcheck disable=SC2086  # an empty flag must vanish
+    out=$(wait_run $flag); rc=$?
+    says "$name: exits 0"  "rc=0"       "rc=$rc"
+    says "$name: waits"    "slept=yes"  "slept=$(slept)"
+    says "$name: merges once" "count=1" "count=$(grep -c '^pr merge' "$STUB_DIR/gh-args")"
+done
+says     "retarget: each child once" "count=1" "count=$(grep -c '^pr edit 108' "$STUB_DIR/gh-args")"
+
+echo "case 14c: a read that fails inside the early check does not end the wait"
+# The repository deletes merged branches, and its rules cannot be read at first.
+make_gh_stub '#108' 0 '' true
+# shellcheck disable=SC2016  # the inserted line belongs to the stub
+sed -i '2a if [ "$1" = "api" ] \&\& [[ "$2" = repos/o/r/rules/* ]] \&\& [ ! -f "'"$STUB_DIR"'/sleeps" ]; then echo "gh: HTTP 502" >\&2; exit 1; fi' "$STUB_DIR/gh"
+out=$(wait_run); rc=$?; err=$(cat "$STUB_DIR/err")
+says     "waits"                     "slept=yes"                          "slept=$(slept)"
+says     "refuses after the wait"    "rc=2"                               "rc=$rc"
+says     "names the dependent PR"    "gh pr edit 108 --repo o/r --base main" "$err"
+
+echo "case 14d: a failed list does not end the wait early"
+make_gh_stub '' 1 'gh: HTTP 502' false
+out=$(wait_run); rc=$?
+says     "waits"                     "slept=yes"                          "slept=$(slept)"
+says     "merges and keeps the branch" "rc=0"                             "rc=$rc"
 
 if [ "$fail" -eq 0 ]; then
     echo "all pass"
