@@ -113,8 +113,9 @@ merges() { grep -c '^pr merge$' "$STUB_DIR/calls.log"; }
 
 # mergeable <description> — a pull request that is ready, in such a repository
 mergeable() {
+    local description="$1"
     reset
-    st status.json merge clean false null OPEN "\"draft\": false, \"head\": \"feature/x\", \"base\": \"main\", \"repo_description\": \"$1\""
+    st status.json merge clean false null OPEN "\"draft\": false, \"head\": \"feature/x\", \"base\": \"main\", \"repo_description\": \"$description\""
     pr graphql.json MERGED false
 }
 
