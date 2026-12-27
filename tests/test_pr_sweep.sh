@@ -426,6 +426,47 @@ says "attention says why" "the head is not in the pr-status.sh answer" "$(cat "$
 echo "case 34: the marker line of the list format"
 check "marker present once" "1" "$(grep -cxF '# list-fields: repo number head-sha' "$REAL")"
 
+# CodeRabbit skips drafts and starts when the draft state ends, so a gate that
+# is open right after that can close again with findings (#595).
+due() { printf '{"state":"OPEN","coderabbit_due_since":%s,"next":{"action":"merge","why":"clean"}}\n' "$1"; }
+
+unset PR_MERGE_CODERABBIT_START_MAX
+
+echo "case 35: marked ready just now and no result of CodeRabbit — held, merged on a later pass"
+setup
+pr o/r 35 "$(due "\"$(date -u +%Y-%m-%dT%H:%M:%SZ)\"")" "$(due null)" "$MERGED"
+run
+check "exit 0" "0" "$RC"
+check "pr-merge.sh called once" "1" "$(calls "$D/merge.log")"
+check "not before the second read" "3" "$(calls "$D/status.log")"
+says "log says why" "o/r#35 waiting: marked ready at" "$OUT"
+
+echo "case 35b: a draft period that ends during the hold is held and logged by its own time"
+setup
+pr o/r 35 "$(due '"2099-01-01T00:00:00Z"')" "$(due '"2099-01-02T00:00:00Z"')" "$(due null)" "$MERGED"
+# A real pause as long as the limit: the hold of the first period is over then.
+printf '#!/bin/sh\nexec /bin/sleep 2\n' > "$D/bin/sleep"
+PR_MERGE_CODERABBIT_START_MAX=2 run
+check "pr-merge.sh called once" "1" "$(calls "$D/merge.log")"
+check "not before the third read" "4" "$(calls "$D/status.log")"
+check "one line for each time" "2" "$(grep -c 'waiting: marked ready at 2099-01-0[12]T' <<<"$OUT")"
+
+echo "case 36: marked ready long ago — merged on the first pass"
+setup
+pr o/r 36 "$(due '"2026-01-01T00:00:00Z"')" "$MERGED"
+run
+check "exit 0" "0" "$RC"
+check "pr-merge.sh called once" "1" "$(calls "$D/merge.log")"
+check "two reads" "2" "$(calls "$D/status.log")"
+
+echo "case 37: a clock behind GitHub's does not hold a merge past the limit"
+setup
+pr o/r 37 "$(due '"2099-01-01T00:00:00Z"')"
+printf '2\n' > "$D/merge.rc"
+PR_MERGE_CODERABBIT_START_MAX=1 run
+check "exit 3 comes from pr-merge.sh" "3" "$RC"
+check "pr-merge.sh called once" "1" "$(calls "$D/merge.log")"
+
 if [ "$fail" -eq 0 ]; then
     echo "all pass"
 else

@@ -680,7 +680,7 @@ many_waits_note() {
     $4 ~ /(^|\/)pr-merge\.sh$/ && / --wait( |$)/ { call[$1] = 1 }
     END { if (up[me] in up) for (p in call) if (p != me && up[up[p]] == up[up[me]]) n++; print n + 0 }' 2>/dev/null) || return 0
   [[ "$others" -gt 0 ]] || return 0
-  printf 'pr-merge: note: %s other pr-merge.sh --wait call(s) run beside this one; pr-sweep.sh drives a list of pull requests in one process (it passes on no options such as --self-reviewed or --request-coderabbit, and right after a draft is marked ready it does not wait for CodeRabbit)\n' "$others" >&2
+  printf 'pr-merge: note: %s other pr-merge.sh --wait call(s) run beside this one; pr-sweep.sh drives a list of pull requests in one process (it passes on no options such as --self-reviewed or --request-coderabbit)\n' "$others" >&2
 }
 # The next sleep: what is left of --max-wait and of the wall-clock deadline,
 # at most --interval, and at most what is left of a hold for the start of
