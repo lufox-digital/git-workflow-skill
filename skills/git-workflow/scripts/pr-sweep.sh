@@ -33,7 +33,11 @@
 #   .state MERGED                    done
 #   merge                            pr-merge.sh -R owner/repo N; rc 0 enqueued
 #                                    or merged, rc 1 gate shut (next pass
-#                                    reads again), anything else: attention
+#                                    reads again), anything else: attention.
+#                                    Held while the draft state ended less than
+#                                    PR_MERGE_CODERABBIT_START_MAX seconds ago
+#                                    (default 120) and CodeRabbit, which starts
+#                                    only then, has no result for the head yet
 #   wait, await-review,
 #   await-checks, await-capacity     keep waiting
 #   request-review while
@@ -184,7 +188,9 @@ done < "$LIST"
 : > "$ATTN" || die "cannot write the attention file $ATTN"
 
 # ----------------------------------------------------------- the sweep -----
-declare -A FINISHED=() LAST=() FAILS=() ENQUEUED=() HEAD=()
+declare -A FINISHED=() LAST=() FAILS=() ENQUEUED=() HEAD=() HELD=()
+CR_START_MAX="${PR_MERGE_CODERABBIT_START_MAX:-120}"
+[[ "$CR_START_MAX" =~ ^(0|[1-9][0-9]*)$ ]] || CR_START_MAX=120
 ERR="$(mktemp)"
 trap 'rm -f "$ERR"' EXIT
 
@@ -218,13 +224,26 @@ probe_failed() { # probe_failed <pr> <reason>
   fi
 }
 
+# CodeRabbit skips drafts and starts when the draft state ends. pr-merge.sh
+# holds a merge for that start only with --wait, which the sweep does not pass,
+# so the sweep holds it here. The hold also ends that many seconds after the
+# first read that saw this draft end: a local clock behind GitHub's cannot
+# stretch it.
+coderabbit_start_hold() { # coderabbit_start_hold <pr> <since>
+  local age held
+  age=$(jq -rn --arg t "$2" 'now - ($t | fromdateiso8601) | floor' 2>/dev/null) || return 1
+  held="${HELD[$1 $2]:-$SECONDS}"
+  HELD["$1 $2"]="$held"
+  [[ "$age" -lt "$CR_START_MAX" && $((SECONDS - held)) -lt "$CR_START_MAX" ]]
+}
+
 # pr-merge.sh prints several lines: the result first, then a hint or a
 # command, and some results span two lines. The last line alone is that hint,
 # so the whole output goes into the log and the attention file, as one line.
 one_line() { tr -s '\n\t ' '   ' <<<"$1" | sed 's/^ //; s/ $//'; }
 
 sweep_one() { # sweep_one <owner/repo#N>
-  local pr="$1" repo num out rc state action why mout head unsettled match=()
+  local pr="$1" repo num out rc state action why mout head unsettled since match=()
   repo="${pr%#*}"; num="${pr##*#}"
 
   rc=0
@@ -283,6 +302,11 @@ sweep_one() { # sweep_one <owner/repo#N>
       FAILS[$pr]=0
       if [ -n "${ENQUEUED[$pr]:-}" ]; then
         attention "$pr" "NEXT: merge again after pr-merge.sh returned 0 — the entry probably left the merge queue; read the timeline before re-queuing ($why)"
+        return
+      fi
+      since=$(jq -r '.coderabbit_due_since // ""' <<<"$out" 2>/dev/null) || since=""
+      if coderabbit_start_hold "$pr" "$since"; then
+        note "$pr" "coderabbit-start $since" "waiting: marked ready at $since and CodeRabbit has no result for this head yet; not merging in a pass less than ${CR_START_MAX}s after that time"
         return
       fi
       rc=0
