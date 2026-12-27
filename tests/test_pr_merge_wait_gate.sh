@@ -552,6 +552,80 @@ check "exit code" "0" "$rc"
 check "attestation posted once" "1" "$(grep -c '^pr comment$' "$STUB_DIR/calls.log")"
 check "merged once" "1" "$(merges)"
 
+# Seven waits at once each ended at their own --max-wait, while pr-sweep.sh
+# drives a list in one process (t3x-cowriter#350 and six more, 2026-12-26).
+# The second wait is a real process: it reports over one FIFO that it runs, and
+# reads the other one until the case is over.
+mkdir "$STUB_DIR/other"
+mkfifo "$STUB_DIR/ready" "$STUB_DIR/hold"
+printf 'echo > "%s"\nread -r _ < "%s"\n' "$STUB_DIR/ready" "$STUB_DIR/hold" > "$STUB_DIR/other/pr-merge.sh"
+wait_then_merge() {
+    reset
+    st status.1.json wait "$UWHY"
+    st status.json merge clean false null OPEN '"head": "feature/x", "base": "main"'
+    pr graphql.json MERGED false
+}
+
+echo "case 23: another --wait of the same program runs — one line names pr-sweep.sh"
+wait_then_merge
+( bash "$STUB_DIR/other/pr-merge.sh" -R o/r 746 --wait; : ) &
+read -r _ < "$STUB_DIR/ready"
+out=$(run --wait); rc=$?
+echo > "$STUB_DIR/hold"; wait
+check "exit code" "0" "$rc"
+says  "counts the other wait" "1 other pr-merge.sh --wait" "$(cat "$STUB_DIR/err")"
+check "names pr-sweep.sh once" "1" "$(grep -c 'pr-sweep\.sh' "$STUB_DIR/err")"
+
+echo "case 23b: a --wait that another program started — no line"
+wait_then_merge
+( bash "$STUB_DIR/other/pr-merge.sh" -R o/r 746 --wait & )
+read -r _ < "$STUB_DIR/ready"
+out=$(run --wait); rc=$?
+echo > "$STUB_DIR/hold"
+check "exit code" "0" "$rc"
+check "no line" "0" "$(grep -c 'pr-sweep\.sh' "$STUB_DIR/err")"
+
+echo "case 23c: the other call of the same program has no --wait — no line"
+wait_then_merge
+( bash "$STUB_DIR/other/pr-merge.sh" -R o/r 746; : ) &
+read -r _ < "$STUB_DIR/ready"
+out=$(run --wait); rc=$?
+echo > "$STUB_DIR/hold"; wait
+check "exit code" "0" "$rc"
+check "no line" "0" "$(grep -c 'pr-sweep\.sh' "$STUB_DIR/err")"
+
+# A shell started with -c shows its whole command text in ps, and so does each
+# subshell of it, for example the reading side of a pipe behind the call.
+echo "case 23d: a subshell of the shell around a call shows the same words — no line"
+wait_then_merge
+bash -o pipefail -c "( echo > '$STUB_DIR/ready'; read -r _ < '$STUB_DIR/hold' ); : pr-merge.sh -R o/r 745 --wait" &
+read -r _ < "$STUB_DIR/ready"
+out=$(run --wait); rc=$?
+echo > "$STUB_DIR/hold"; wait
+check "exit code" "0" "$rc"
+check "no line" "0" "$(grep -c 'pr-sweep\.sh' "$STUB_DIR/err")"
+
+# In a container the call can be process 1. Its parent is not in the table then,
+# and its own subshell has the same unknown grandparent.
+echo "case 23e: the parent of the call is not listed — no line"
+wait_then_merge
+cat > "$STUB_DIR/ps" <<STUB
+#!/usr/bin/env bash
+me=\$(PATH="${PATH}" ps -o ppid= -p "\$PPID" | tr -d ' ')
+printf '%s 0 bash /s/pr-merge.sh -R o/r 745 --wait\n%s %s bash /s/pr-merge.sh -R o/r 745 --wait\n' "\$me" "\$PPID" "\$me"
+STUB
+chmod +x "$STUB_DIR/ps"
+out=$(run --wait); rc=$?
+rm "$STUB_DIR/ps"
+check "exit code" "0" "$rc"
+check "no line" "0" "$(grep -c 'pr-sweep\.sh' "$STUB_DIR/err")"
+
+echo "case 23f: no other call — no line about this call itself"
+wait_then_merge
+out=$(run --wait); rc=$?
+check "exit code" "0" "$rc"
+check "no line" "0" "$(grep -c 'pr-sweep\.sh' "$STUB_DIR/err")"
+
 if [ "$fail" -eq 0 ]; then
     echo "all pass"
 else
