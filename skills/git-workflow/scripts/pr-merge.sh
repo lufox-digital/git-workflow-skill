@@ -464,13 +464,15 @@ draft_stop() {
 # failure, often long before the last test job ends.
 step_failures_stop() {
   local failures
-  [ "$ACCEPT_STEP_FAILURES" != "1" ] || return 0
+  [[ "$ACCEPT_STEP_FAILURES" != "1" ]] || return 0
   # Right after a push GitHub can still show the old head (see bind_wait_head).
   # Its annotations say nothing about the pushed one.
-  [[ -z "$STALE_FROM" || "$(jq -r '.headOid // ""' <<<"$STATUS")" != "$STALE_FROM" ]] || return 0
+  if [[ -n "$STALE_FROM" ]] && jq -e --arg old "$STALE_FROM" '.headOid == $old' <<<"$STATUS" >/dev/null; then
+    return 0
+  fi
   failures=$(jq -r '(.checks.passed_with_failure // [])[] | "    \(.name): \(.message)\(if .url then " (\(.url))" else "" end)"' <<<"$STATUS") \
     || die "pr-status.sh returned unexpected JSON"
-  [ -n "$failures" ] || return 0
+  [[ -n "$failures" ]] || return 0
   {
     printf 'pr-merge: not merging %s#%s — these checks passed, but their run carries a failure annotation (for example a step under continue-on-error that failed):\n' "$REPO" "$PR"
     printf '%s\n' "$failures"
