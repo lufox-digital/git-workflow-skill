@@ -191,6 +191,33 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 die() { printf 'pr-merge: %s\n' "$1" >&2; exit 2; }
 need() { [ $# -ge 2 ] && [ -n "${2:-}" ] || die "$1 requires a value"; }
 
+# Claude Code keeps replaced plugin versions beside the installed one and marks
+# them with .orphaned_at. A session that still holds the path of such a copy
+# would merge through a gate that lacks the checks added since, so a replaced
+# copy hands the call to the newest version that is not marked. --version and
+# --help answer for the copy that was called.
+run_installed_copy() {
+  local root dir version own new="" script
+  root="$(cd "$SCRIPT_DIR/../../.." 2>/dev/null && pwd)" || return 0
+  [[ -f "$root/.orphaned_at" ]] || return 0
+  own="$(basename "$root")"
+  for dir in "$(dirname "$root")"/*/; do
+    version="$(basename "$dir")"
+    [[ "$version" =~ ^[0-9]+(\.[0-9]+)*$ && ! -f "$dir/.orphaned_at" ]] || continue
+    [[ -f "$dir/skills/git-workflow/scripts/pr-merge.sh" ]] || continue
+    new="$(printf '%s\n' "$new" "$version" | sort -V | tail -1)"
+  done
+  [[ -n "$new" && "$new" != "$own" ]] || return 0
+  [[ "$(printf '%s\n' "$own" "$new" | sort -V | tail -1)" == "$new" ]] || return 0
+  script="$(dirname "$root")/$new/skills/git-workflow/scripts/pr-merge.sh"
+  printf 'pr-merge: version %s was replaced; running the installed %s: %s\n' "$own" "$new" "$script" >&2
+  exec bash "$script" "$@"
+}
+case " $* " in
+  *" --version "*|*" --help "*|*" -h "*) ;;
+  *) run_installed_copy "$@" ;;
+esac
+
 while [ $# -gt 0 ]; do
   case "$1" in
     # An unset variable in the caller ("$N") must not mean "the current branch".

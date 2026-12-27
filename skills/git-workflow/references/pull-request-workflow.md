@@ -1097,6 +1097,8 @@ The version is read from the `SKILL.md` next to the script, never from a checkou
 
 So when a documented flag is rejected as unknown, that is a question about the installation before it is a question about the tool. `--version` needs no repository, no network and no `gh`: it is the one thing that must still answer when everything else is broken.
 
+Claude Code keeps a replaced plugin version in `~/.claude/plugins/cache/` and marks its directory with a file `.orphaned_at`. A session that started before the update still holds the old path. From the first release after 1.51.2 on, `pr-merge.sh` in such a directory runs the newest version that is not marked, when that one is newer than its own, with the same arguments, and names both versions on stderr; `--version` and `--help` still answer for the copy that was called. In 1.51.2 and before, call the path that the `ls … | sort -V` line under "Start Here" prints. The other scripts run as they are, so an answer of `pr-status.sh` from a replaced version can lack a newer check. lufox-digital/ofelia#1082 was merged through 1.50.0 half an hour after 1.50.1 replaced it, and the finding that only 1.50.1 reports was missed.
+
 ## A Rebase Conflict Can Mean the PR Is Superseded
 
 When `NEXT: rebase` turns into a conflict, look at **what the main side of the
