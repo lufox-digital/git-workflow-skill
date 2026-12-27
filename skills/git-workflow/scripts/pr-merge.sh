@@ -490,7 +490,7 @@ draft_stop() {
 # source does not have, and the push mirror stops there.
 mirror_stop() {
   local text
-  text=$(jq -r '.repo_description // ""' <<<"$STATUS")
+  text=$(jq -r '(.repo_description // "") | gsub("[[:cntrl:]]"; " ")' <<<"$STATUS")
   [[ "$text" =~ (^|[^[:alnum:]])[Mm]irror\ of\  ]] || return 0
   printf 'pr-merge: not merging %s#%s — the repository is a mirror; make the change in its source. Its description: %s\n' \
     "$REPO" "$PR" "$text" >&2

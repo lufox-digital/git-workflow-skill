@@ -132,6 +132,12 @@ for text in \
     says  "names the description" "$text" "$(cat "$STUB_DIR/err")"
 done
 
+echo "refused: control characters of the description are not printed"
+mergeable 'Mirror of \u001b[2Jhttps://git.example.org'
+run >/dev/null; rc=$?
+check "$EXIT" "1" "$rc"
+says  "prints the text without them" 'Mirror of  [2Jhttps://git.example.org' "$(cat "$STUB_DIR/err")"
+
 for text in '' 'Tools that mirror office files' 'Mirrors for telescopes'; do
     echo "merged: description '$text'"
     mergeable "$text"
