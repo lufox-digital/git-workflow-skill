@@ -149,8 +149,8 @@
 # `.mergeStateStatus == "CLEAN"` never fires and reads as "still running"
 # forever. Top-level keys:
 #
-#   state mergeable mergeState draft number title repo author author_is_bot
-#   viewer viewer_is_author attestation_available viewer_commits viewer_committed
+#   state mergeable mergeState draft number title repo repo_description
+#   author author_is_bot viewer viewer_is_author attestation_available viewer_commits viewer_committed
 #   viewer_permission viewer_is_contributor
 #   authorship_complete commits_read commits_total agent_attribution
 #   base head headOid cross_repository
@@ -626,7 +626,7 @@ collect_raw() {
     # no extra call: it rides along in the query that was going out anyway.
     viewer{ login }
     repository(owner:$owner,name:$name){
-      nameWithOwner
+      nameWithOwner description
       mergeCommitAllowed rebaseMergeAllowed squashMergeAllowed autoMergeAllowed
       # READ or TRIAGE: a contributor, who can neither review into the gate
       # nor merge, so the review and merge advice below does not apply.

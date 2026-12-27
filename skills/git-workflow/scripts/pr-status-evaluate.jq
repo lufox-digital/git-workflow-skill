@@ -861,6 +861,7 @@
                                  author: .comments.nodes[0].author.login,
                                  path: .comments.nodes[0].path,
                                  outdated: .isOutdated}],
+        repo_description: ($repo.description // ""),
         merge_methods: ([ (if $repo.mergeCommitAllowed then "merge" else empty end),
                           (if $repo.rebaseMergeAllowed then "rebase" else empty end),
                           (if $repo.squashMergeAllowed then "squash" else empty end) ]),
