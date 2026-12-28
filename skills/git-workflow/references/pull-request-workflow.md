@@ -1865,6 +1865,50 @@ without regard to case.
   `--exclude <login>`. Archived repositories are left out, because their PRs
   cannot be reviewed.
 
+### Run a contributor's tests in a container without network and credentials
+
+Tests are code. A test file, a build script or an install script of an outside
+contributor runs with your rights, and your home directory holds SSH keys, tokens
+and the `gh` login. Do these steps before the first run:
+
+1. Read the diff for code that runs on install, build or test: dependency and
+   lock files, `Makefile`, install scripts, code generators, test setup, workflow
+   files. A new or changed dependency is foreign code too.
+2. Check the head out into a directory of its own, with an absolute path and
+   without git hooks. `git worktree add` runs your `post-checkout` hook in the new
+   checkout. A hook that reads its commands from a file there runs what the
+   contributor wrote.
+   `git archive` is no substitute: it leaves out every path that is marked
+   `export-ignore`, often the tests.
+3. Load the dependencies in a run of its own, with network and without running
+   code of the pull request. For Go, `go mod download` runs no code. For other
+   package managers, switch the scripts off: `npm ci --ignore-scripts`,
+   `composer install --no-scripts --no-plugins`.
+4. Run the tests without network. Mount the source and the dependencies
+   read-only, and mount no home directory and no Docker socket.
+
+```bash
+dir=$(mktemp -d) && chmod 755 "$dir"   # with all capabilities dropped, root cannot read a 0700 directory of yours
+git fetch origin pull/<number>/head
+git -c core.hooksPath=/dev/null worktree add --detach "$dir" FETCH_HEAD
+docker run --rm -v pr-gomod:/go/pkg/mod -v "$dir":/src:ro -w /src golang:<version> go mod download
+docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges \
+  --read-only --tmpfs /tmp:exec --memory 5g --pids-limit 2000 \
+  -e HOME=/tmp -e GOTOOLCHAIN=local -e GOPROXY=off -e GOCACHE=/tmp/gocache \
+  -v pr-gomod:/go/pkg/mod:ro -v "$dir":/src:ro -w /src \
+  golang:<version> go test -race ./...
+git worktree remove --force "$dir" && docker volume rm pr-gomod
+```
+
+- `--network none` keeps the loopback interface, so tests against a server on
+  `127.0.0.1` still run. Tests that start containers do not run there. Say so in
+  the review, and let CI run them.
+- A container shares the kernel of the host. It protects your files and your
+  credentials; it is no protection against a kernel exploit.
+- By default, the workflow runs of a first-time contributor on GitHub wait for an
+  approval. Read the same files before you approve them. A
+  `pull_request_target` workflow runs without an approval.
+
 ## Review Thread Resolution (SHA Citation Required)
 
 **Never reply with "Addressed" or "Fixed" without citing the resolving commit SHA.** Review threads are resolved on GitHub's side, not by agent assertion.
