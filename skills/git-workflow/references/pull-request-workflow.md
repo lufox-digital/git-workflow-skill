@@ -1874,10 +1874,11 @@ and the `gh` login. Do these steps before the first run:
 1. Read the diff for code that runs on install, build or test: dependency and
    lock files, `Makefile`, install scripts, code generators, test setup, workflow
    files. A new or changed dependency is foreign code too.
-2. Check the head out into a directory of its own, with an absolute path and
-   without git hooks. `git worktree add` runs your `post-checkout` hook in the new
-   checkout. A hook that reads its commands from a file there runs what the
-   contributor wrote.
+2. Fetch the head into a new repository that reads none of your git
+   configuration. A checkout in your own repository, also with
+   `git worktree add`, runs your `post-checkout` hook and your `smudge` filters.
+   When one of them reads a file of the checkout, it runs what the contributor
+   wrote. Files in Git LFS stay pointers in the new repository.
    `git archive` is no substitute: it leaves out every path that is marked
    `export-ignore`, often the tests.
 3. Load the dependencies in a run of its own, with network and without running
@@ -1885,19 +1886,26 @@ and the `gh` login. Do these steps before the first run:
    package managers, switch the scripts off: `npm ci --ignore-scripts`,
    `composer install --no-scripts --no-plugins`.
 4. Run the tests without network. Mount the source and the dependencies
-   read-only, and mount no home directory and no Docker socket.
+   read-only, and mount no home directory and no Docker socket. Set the proxy
+   variables to empty values: Docker copies the proxies of
+   `~/.docker/config.json`, passwords included, into every container.
 
 ```bash
 dir=$(mktemp -d) && chmod 755 "$dir"   # with all capabilities dropped, root cannot read a 0700 directory of yours
-git fetch origin pull/<number>/head
-git -c core.hooksPath=/dev/null worktree add --detach "$dir" FETCH_HEAD
+url=$(git remote get-url origin)
+bare_git() { env GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git -C "$dir" "$@"; }
+bare_git init -q && bare_git fetch -q --depth 1 "$url" pull/<number>/head && bare_git checkout -q FETCH_HEAD
 docker run --rm -v pr-gomod:/go/pkg/mod -v "$dir":/src:ro -w /src golang:<version> go mod download
+rc=0
 docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges \
   --read-only --tmpfs /tmp:exec --memory 5g --pids-limit 2000 \
+  -e HTTP_PROXY= -e http_proxy= -e HTTPS_PROXY= -e https_proxy= \
+  -e FTP_PROXY= -e ftp_proxy= -e ALL_PROXY= -e all_proxy= \
   -e HOME=/tmp -e GOTOOLCHAIN=local -e GOPROXY=off -e GOCACHE=/tmp/gocache \
   -v pr-gomod:/go/pkg/mod:ro -v "$dir":/src:ro -w /src \
-  golang:<version> go test -race ./...
-git worktree remove --force "$dir" && docker volume rm pr-gomod
+  golang:<version> go test -race ./... || rc=$?
+rm -rf "${dir:?}"; docker volume rm pr-gomod
+(exit "$rc")   # the status of the tests, not of the cleanup
 ```
 
 - `--network none` keeps the loopback interface, so tests against a server on
