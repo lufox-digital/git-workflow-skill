@@ -1,0 +1,872 @@
+{
+ "state": "FAILURE",
+ "contexts": {
+  "totalCount": 30,
+  "pageInfo": {
+   "hasNextPage": false,
+   "endCursor": "MzA"
+  },
+  "nodes": [
+   {
+    "__typename": "CheckRun",
+    "id": "CR_kwDOQRFGrs8AAAAlsZ0teA",
+    "name": "Skill Validation / Skill Validation",
+    "conclusion": "FAILURE",
+    "status": "COMPLETED",
+    "detailsUrl": "https://github.com/lufox-digital/jira-skill/actions/runs/52343812653/job/161893657976",
+    "startedAt": "2026-12-28T17:07:20Z",
+    "steps": {
+     "totalCount": 29
+    },
+    "annotations": {
+     "nodes": [
+      {
+       "message": "Process completed with exit code 1.",
+       "annotationLevel": "FAILURE"
+      },
+      {
+       "message": "ShellCheck found errors",
+       "annotationLevel": "FAILURE"
+      }
+     ]
+    },
+    "checkSuite": {
+     "status": "COMPLETED",
+     "workflowRun": {
+      "databaseId": 52343812653,
+      "runNumber": 1050,
+      "event": "pull_request",
+      "createdAt": "2026-12-28T17:06:46Z",
+      "url": "https://github.com/lufox-digital/jira-skill/actions/runs/52343812653",
+      "workflow": {
+       "databaseId": 261678883,
+       "name": "Lint",
+       "resourcePath": "/lufox-digital/jira-skill/actions/workflows/validate.yml"
+      }
+     }
+    }
+   },
+   {
+    "__typename": "CheckRun",
+    "id": "CR_kwDOQRFGrs8AAAAlsZ1DIQ",
+    "name": "auto-merge / Auto-merge dependency PRs",
+    "conclusion": "SKIPPED",
+    "status": "COMPLETED",
+    "detailsUrl": "https://github.com/lufox-digital/jira-skill/actions/runs/52343812834/job/161893663521",
+    "startedAt": "2026-12-28T17:06:47Z",
+    "steps": {
+     "totalCount": 0
+    },
+    "annotations": {
+     "nodes": []
+    },
+    "checkSuite": {
+     "status": "COMPLETED",
+     "workflowRun": {
+      "databaseId": 52343812834,
+      "runNumber": 817,
+      "event": "pull_request_target",
+      "createdAt": "2026-12-28T17:06:46Z",
+      "url": "https://github.com/lufox-digital/jira-skill/actions/runs/52343812834",
+      "workflow": {
+       "databaseId": 246101669,
+       "name": "Auto-merge dependency PRs",
+       "resourcePath": "/lufox-digital/jira-skill/actions/workflows/auto-merge-deps.yml"
+      }
+     }
+    }
+   },
+   {
+    "__typename": "CheckRun",
+    "id": "CR_kwDOQRFGrs8AAAAlsZ0s2A",
+    "name": "ci / Bandit Security Scan",
+    "conclusion": "SUCCESS",
+    "status": "COMPLETED",
+    "detailsUrl": "https://github.com/lufox-digital/jira-skill/actions/runs/52343812425/job/161893657816",
+    "startedAt": "2026-12-28T17:07:19Z",
+    "steps": {
+     "totalCount": 12
+    },
+    "annotations": {
+     "nodes": []
+    },
+    "checkSuite": {
+     "status": "COMPLETED",
+     "workflowRun": {
+      "databaseId": 52343812425,
+      "runNumber": 1321,
+      "event": "pull_request",
+      "createdAt": "2026-12-28T17:06:46Z",
+      "url": "https://github.com/lufox-digital/jira-skill/actions/runs/52343812425",
+      "workflow": {
+       "databaseId": 233001645,
+       "name": "CI",
+       "resourcePath": "/lufox-digital/jira-skill/actions/workflows/ci.yml"
+      }
+     }
+    }
+   },
+   {
+    "__typename": "CheckRun",
+    "id": "CR_kwDOQRFGrs8AAAAlsZ0zSw",
+    "name": "audit / Audit PEP 723 inline dependencies",
+    "conclusion": "SUCCESS",
+    "status": "COMPLETED",
+    "detailsUrl": "https://github.com/lufox-digital/jira-skill/actions/runs/52343812718/job/161893659467",
+    "startedAt": "2026-12-28T17:07:32Z",
+    "steps": {
+     "totalCount": 13
+    },
+    "annotations": {
+     "nodes": []
+    },
+    "checkSuite": {
+     "status": "COMPLETED",
+     "workflowRun": {
+      "databaseId": 52343812718,
+      "runNumber": 180,
+      "event": "pull_request",
+      "createdAt": "2026-12-28T17:06:46Z",
+      "url": "https://github.com/lufox-digital/jira-skill/actions/runs/52343812718",
+      "workflow": {
+       "databaseId": 236698047,
+       "name": "Dependency Audit",
+       "resourcePath": "/lufox-digital/jira-skill/actions/workflows/dependency-audit.yml"
+      }
+     }
+    }
+   },
+   {
+    "__typename": "CheckRun",
+    "id": "CR_kwDOQRFGrs8AAAAlsZ0tQw",
+    "name": "eval-validate / Eval Validation",
+    "conclusion": "SUCCESS",
+    "status": "COMPLETED",
+    "detailsUrl": "https://github.com/lufox-digital/jira-skill/actions/runs/52343812594/job/161893657923",
+    "startedAt": "2026-12-28T17:07:30Z",
+    "steps": {
+     "totalCount": 13
+    },
+    "annotations": {
+     "nodes": []
+    },
+    "checkSuite": {
+     "status": "COMPLETED",
+     "workflowRun": {
+      "databaseId": 52343812594,
+      "runNumber": 966,
+      "event": "pull_request",
+      "createdAt": "2026-12-28T17:06:46Z",
+      "url": "https://github.com/lufox-digital/jira-skill/actions/runs/52343812594",
+      "workflow": {
+       "databaseId": 296891945,
+       "name": "Eval Validation",
+       "resourcePath": "/lufox-digital/jira-skill/actions/workflows/eval-validate.yml"
+      }
+     }
+    }
+   },
+   {
+    "__typename": "CheckRun",
+    "id": "CR_kwDOQRFGrs8AAAAlsZ0tgw",
+    "name": "harness-verify / Verify Harness Consistency",
+    "conclusion": "SUCCESS",
+    "status": "COMPLETED",
+    "detailsUrl": "https://github.com/lufox-digital/jira-skill/actions/runs/52343812539/job/161893657987",
+    "startedAt": "2026-12-28T17:07:40Z",
+    "steps": {
+     "totalCount": 10
+    },
+    "annotations": {
+     "nodes": []
+    },
+    "checkSuite": {
+     "status": "COMPLETED",
+     "workflowRun": {
+      "databaseId": 52343812539,
+      "runNumber": 887,
+      "event": "pull_request",
+      "createdAt": "2026-12-28T17:06:46Z",
+      "url": "https://github.com/lufox-digital/jira-skill/actions/runs/52343812539",
+      "workflow": {
+       "databaseId": 249842725,
+       "name": "Harness Verification",
+       "resourcePath": "/lufox-digital/jira-skill/actions/workflows/harness-verify.yml"
+      }
+     }
+    }
+   },
+   {
+    "__typename": "CheckRun",
+    "id": "CR_kwDOQRFGrs8AAAAlsZ0skQ",
+    "name": "labeler / Label PR",
+    "conclusion": "SUCCESS",
+    "status": "COMPLETED",
+    "detailsUrl": "https://github.com/lufox-digital/jira-skill/actions/runs/52343812277/job/161893657745",
+    "startedAt": "2026-12-28T17:06:55Z",
+    "steps": {
+     "totalCount": 7
+    },
+    "annotations": {
+     "nodes": []
+    },
+    "checkSuite": {
+     "status": "COMPLETED",
+     "workflowRun": {
+      "databaseId": 52343812277,
+      "runNumber": 600,
+      "event": "pull_request_target",
+      "createdAt": "2026-12-28T17:06:46Z",
+      "url": "https://github.com/lufox-digital/jira-skill/actions/runs/52343812277",
+      "workflow": {
+       "databaseId": 297630736,
+       "name": "Labeler",
+       "resourcePath": "/lufox-digital/jira-skill/actions/workflows/labeler.yml"
+      }
+     }
+    }
+   },
+   {
+    "__typename": "CheckRun",
+    "id": "CR_kwDOQRFGrs8AAAAlsZ1dqA",
+    "name": "Skill Validation / Skill Validation",
+    "conclusion": "SUCCESS",
+    "status": "COMPLETED",
+    "detailsUrl": "https://github.com/lufox-digital/jira-skill/actions/runs/52343812577/job/161893670312",
+    "startedAt": "2026-12-28T17:07:38Z",
+    "steps": {
+     "totalCount": 29
+    },
+    "annotations": {
+     "nodes": []
+    },
+    "checkSuite": {
+     "status": "COMPLETED",
+     "workflowRun": {
+      "databaseId": 52343812577,
+      "runNumber": 1122,
+      "event": "pull_request",
+      "createdAt": "2026-12-28T17:06:46Z",
+      "url": "https://github.com/lufox-digital/jira-skill/actions/runs/52343812577",
+      "workflow": {
+       "databaseId": 234505720,
+       "name": "Lint",
+       "resourcePath": "/lufox-digital/jira-skill/actions/workflows/lint.yml"
+      }
+     }
+    }
+   },
+   {
+    "__typename": "CheckRun",
+    "id": "CR_kwDOQRFGrs8AAAAlsZ0uLA",
+    "name": "betterleaks / Secret Scanning",
+    "conclusion": "SUCCESS",
+    "status": "COMPLETED",
+    "detailsUrl": "https://github.com/lufox-digital/jira-skill/actions/runs/52343812567/job/161893658156",
+    "startedAt": "2026-12-28T17:07:09Z",
+    "steps": {
+     "totalCount": 11
+    },
+    "annotations": {
+     "nodes": []
+    },
+    "checkSuite": {
+     "status": "COMPLETED",
+     "workflowRun": {
+      "databaseId": 52343812567,
+      "runNumber": 957,
+      "event": "pull_request",
+      "createdAt": "2026-12-28T17:06:46Z",
+      "url": "https://github.com/lufox-digital/jira-skill/actions/runs/52343812567",
+      "workflow": {
+       "databaseId": 296891947,
+       "name": "Security",
+       "resourcePath": "/lufox-digital/jira-skill/actions/workflows/security.yml"
+      }
+     }
+    }
+   },
+   {
+    "__typename": "CheckRun",
+    "id": "CR_kwDOQRFGrs8AAAAlsZ02SQ",
+    "name": "drift / Template drift",
+    "conclusion": "SUCCESS",
+    "status": "COMPLETED",
+    "detailsUrl": "https://github.com/lufox-digital/jira-skill/actions/runs/52343812267/job/161893660233",
+    "startedAt": "2026-12-28T17:07:40Z",
+    "steps": {
+     "totalCount": 10
+    },
+    "annotations": {
+     "nodes": [
+      {
+       "message": "No drift detected.",
+       "annotationLevel": "NOTICE"
+      },
+      {
+       "message": "1 file(s) differ only in comments, key order or whitespace and parse identically — not drift.",
+       "annotationLevel": "NOTICE"
+      }
+     ]
+    },
+    "checkSuite": {
+     "status": "COMPLETED",
+     "workflowRun": {
+      "databaseId": 52343812267,
+      "runNumber": 947,
+      "event": "pull_request",
+      "createdAt": "2026-12-28T17:06:46Z",
+      "url": "https://github.com/lufox-digital/jira-skill/actions/runs/52343812267",
+      "workflow": {
+       "databaseId": 296891948,
+       "name": "Template Drift",
+       "resourcePath": "/lufox-digital/jira-skill/actions/workflows/check-template-drift.yml"
+      }
+     }
+    }
+   },
+   {
+    "__typename": "CheckRun",
+    "id": "CR_kwDOQRFGrs8AAAAlsZ0txQ",
+    "name": "script-tests / check",
+    "conclusion": "SUCCESS",
+    "status": "COMPLETED",
+    "detailsUrl": "https://github.com/lufox-digital/jira-skill/actions/runs/52343812421/job/161893658053",
+    "startedAt": "2026-12-28T17:07:34Z",
+    "steps": {
+     "totalCount": 11
+    },
+    "annotations": {
+     "nodes": []
+    },
+    "checkSuite": {
+     "status": "COMPLETED",
+     "workflowRun": {
+      "databaseId": 52343812421,
+      "runNumber": 89,
+      "event": "pull_request",
+      "createdAt": "2026-12-28T17:06:46Z",
+      "url": "https://github.com/lufox-digital/jira-skill/actions/runs/52343812421",
+      "workflow": {
+       "databaseId": 452543093,
+       "name": "Test Scripts",
+       "resourcePath": "/lufox-digital/jira-skill/actions/workflows/test-scripts.yml"
+      }
+     }
+    }
+   },
+   {
+    "__typename": "CheckRun",
+    "id": "CR_kwDOQRFGrs8AAAAlsZ0vWw",
+    "name": "ci / Test (Python 3.11)",
+    "conclusion": "SUCCESS",
+    "status": "COMPLETED",
+    "detailsUrl": "https://github.com/lufox-digital/jira-skill/actions/runs/52343812425/job/161893658459",
+    "startedAt": "2026-12-28T17:07:31Z",
+    "steps": {
+     "totalCount": 12
+    },
+    "annotations": {
+     "nodes": []
+    },
+    "checkSuite": {
+     "status": "COMPLETED",
+     "workflowRun": {
+      "databaseId": 52343812425,
+      "runNumber": 1321,
+      "event": "pull_request",
+      "createdAt": "2026-12-28T17:06:46Z",
+      "url": "https://github.com/lufox-digital/jira-skill/actions/runs/52343812425",
+      "workflow": {
+       "databaseId": 233001645,
+       "name": "CI",
+       "resourcePath": "/lufox-digital/jira-skill/actions/workflows/ci.yml"
+      }
+     }
+    }
+   },
+   {
+    "__typename": "CheckRun",
+    "id": "CR_kwDOQRFGrs8AAAAlsZ0wdg",
+    "name": "zizmor / zizmor analysis",
+    "conclusion": "SUCCESS",
+    "status": "COMPLETED",
+    "detailsUrl": "https://github.com/lufox-digital/jira-skill/actions/runs/52343812567/job/161893658742",
+    "startedAt": "2026-12-28T17:07:30Z",
+    "steps": {
+     "totalCount": 12
+    },
+    "annotations": {
+     "nodes": []
+    },
+    "checkSuite": {
+     "status": "COMPLETED",
+     "workflowRun": {
+      "databaseId": 52343812567,
+      "runNumber": 957,
+      "event": "pull_request",
+      "createdAt": "2026-12-28T17:06:46Z",
+      "url": "https://github.com/lufox-digital/jira-skill/actions/runs/52343812567",
+      "workflow": {
+       "databaseId": 296891947,
+       "name": "Security",
+       "resourcePath": "/lufox-digital/jira-skill/actions/workflows/security.yml"
+      }
+     }
+    }
+   },
+   {
+    "__typename": "CheckRun",
+    "id": "CR_kwDOQRFGrs8AAAAlsZ0wOQ",
+    "name": "ci / Test (Python 3.12)",
+    "conclusion": "SUCCESS",
+    "status": "COMPLETED",
+    "detailsUrl": "https://github.com/lufox-digital/jira-skill/actions/runs/52343812425/job/161893658681",
+    "startedAt": "2026-12-28T17:07:40Z",
+    "steps": {
+     "totalCount": 12
+    },
+    "annotations": {
+     "nodes": []
+    },
+    "checkSuite": {
+     "status": "COMPLETED",
+     "workflowRun": {
+      "databaseId": 52343812425,
+      "runNumber": 1321,
+      "event": "pull_request",
+      "createdAt": "2026-12-28T17:06:46Z",
+      "url": "https://github.com/lufox-digital/jira-skill/actions/runs/52343812425",
+      "workflow": {
+       "databaseId": 233001645,
+       "name": "CI",
+       "resourcePath": "/lufox-digital/jira-skill/actions/workflows/ci.yml"
+      }
+     }
+    }
+   },
+   {
+    "__typename": "CheckRun",
+    "id": "CR_kwDOQRFGrs8AAAAlsZ0vHQ",
+    "name": "ci / Test (Python 3.13)",
+    "conclusion": "SUCCESS",
+    "status": "COMPLETED",
+    "detailsUrl": "https://github.com/lufox-digital/jira-skill/actions/runs/52343812425/job/161893658397",
+    "startedAt": "2026-12-28T17:07:29Z",
+    "steps": {
+     "totalCount": 12
+    },
+    "annotations": {
+     "nodes": []
+    },
+    "checkSuite": {
+     "status": "COMPLETED",
+     "workflowRun": {
+      "databaseId": 52343812425,
+      "runNumber": 1321,
+      "event": "pull_request",
+      "createdAt": "2026-12-28T17:06:46Z",
+      "url": "https://github.com/lufox-digital/jira-skill/actions/runs/52343812425",
+      "workflow": {
+       "databaseId": 233001645,
+       "name": "CI",
+       "resourcePath": "/lufox-digital/jira-skill/actions/workflows/ci.yml"
+      }
+     }
+    }
+   },
+   {
+    "__typename": "CheckRun",
+    "id": "CR_kwDOQRFGrs8AAAAlsZ0v-Q",
+    "name": "ci / Test (Python 3.14)",
+    "conclusion": "SUCCESS",
+    "status": "COMPLETED",
+    "detailsUrl": "https://github.com/lufox-digital/jira-skill/actions/runs/52343812425/job/161893658617",
+    "startedAt": "2026-12-28T17:07:29Z",
+    "steps": {
+     "totalCount": 12
+    },
+    "annotations": {
+     "nodes": []
+    },
+    "checkSuite": {
+     "status": "COMPLETED",
+     "workflowRun": {
+      "databaseId": 52343812425,
+      "runNumber": 1321,
+      "event": "pull_request",
+      "createdAt": "2026-12-28T17:06:46Z",
+      "url": "https://github.com/lufox-digital/jira-skill/actions/runs/52343812425",
+      "workflow": {
+       "databaseId": 233001645,
+       "name": "CI",
+       "resourcePath": "/lufox-digital/jira-skill/actions/workflows/ci.yml"
+      }
+     }
+    }
+   },
+   {
+    "__typename": "CheckRun",
+    "id": "CR_kwDOQRFGrs8AAAAlsZ0wUw",
+    "name": "dependency-review / Dependency Review",
+    "conclusion": "SUCCESS",
+    "status": "COMPLETED",
+    "detailsUrl": "https://github.com/lufox-digital/jira-skill/actions/runs/52343812567/job/161893658707",
+    "startedAt": "2026-12-28T17:07:23Z",
+    "steps": {
+     "totalCount": 8
+    },
+    "annotations": {
+     "nodes": []
+    },
+    "checkSuite": {
+     "status": "COMPLETED",
+     "workflowRun": {
+      "databaseId": 52343812567,
+      "runNumber": 957,
+      "event": "pull_request",
+      "createdAt": "2026-12-28T17:06:46Z",
+      "url": "https://github.com/lufox-digital/jira-skill/actions/runs/52343812567",
+      "workflow": {
+       "databaseId": 296891947,
+       "name": "Security",
+       "resourcePath": "/lufox-digital/jira-skill/actions/workflows/security.yml"
+      }
+     }
+    }
+   },
+   {
+    "__typename": "CheckRun",
+    "id": "CR_kwDOQRFGrs8AAAAlsZ0vdw",
+    "name": "composer-audit / Composer Audit",
+    "conclusion": "SUCCESS",
+    "status": "COMPLETED",
+    "detailsUrl": "https://github.com/lufox-digital/jira-skill/actions/runs/52343812567/job/161893658487",
+    "startedAt": "2026-12-28T17:07:16Z",
+    "steps": {
+     "totalCount": 13
+    },
+    "annotations": {
+     "nodes": []
+    },
+    "checkSuite": {
+     "status": "COMPLETED",
+     "workflowRun": {
+      "databaseId": 52343812567,
+      "runNumber": 957,
+      "event": "pull_request",
+      "createdAt": "2026-12-28T17:06:46Z",
+      "url": "https://github.com/lufox-digital/jira-skill/actions/runs/52343812567",
+      "workflow": {
+       "databaseId": 296891947,
+       "name": "Security",
+       "resourcePath": "/lufox-digital/jira-skill/actions/workflows/security.yml"
+      }
+     }
+    }
+   },
+   {
+    "__typename": "CheckRun",
+    "id": "CR_kwDOQRFGrs8AAAAlsZ0vvQ",
+    "name": "composer-audit / SAST (Opengrep)",
+    "conclusion": "SUCCESS",
+    "status": "COMPLETED",
+    "detailsUrl": "https://github.com/lufox-digital/jira-skill/actions/runs/52343812567/job/161893658557",
+    "startedAt": "2026-12-28T17:07:03Z",
+    "steps": {
+     "totalCount": 13
+    },
+    "annotations": {
+     "nodes": [
+      {
+       "message": "Opengrep SARIF: 0 suppressed finding(s) dropped, 0 uploaded",
+       "annotationLevel": "NOTICE"
+      },
+      {
+       "message": "Opengrep rule set: 1074 rules from semgrep-rules 2fc50a25e019418af75a87b7ec026f6e9f4e3257 and trailofbits/semgrep-rules 31390b3a99c04c81522d1b37c8d1900aa2dd4094",
+       "annotationLevel": "NOTICE"
+      }
+     ]
+    },
+    "checkSuite": {
+     "status": "COMPLETED",
+     "workflowRun": {
+      "databaseId": 52343812567,
+      "runNumber": 957,
+      "event": "pull_request",
+      "createdAt": "2026-12-28T17:06:46Z",
+      "url": "https://github.com/lufox-digital/jira-skill/actions/runs/52343812567",
+      "workflow": {
+       "databaseId": 296891947,
+       "name": "Security",
+       "resourcePath": "/lufox-digital/jira-skill/actions/workflows/security.yml"
+      }
+     }
+    }
+   },
+   {
+    "__typename": "CheckRun",
+    "id": "CR_kwDOQRFGrs8AAAAlsZ0wiw",
+    "name": "codeql / Prepare languages",
+    "conclusion": "SUCCESS",
+    "status": "COMPLETED",
+    "detailsUrl": "https://github.com/lufox-digital/jira-skill/actions/runs/52343812567/job/161893658763",
+    "startedAt": "2026-12-28T17:07:49Z",
+    "steps": {
+     "totalCount": 8
+    },
+    "annotations": {
+     "nodes": [
+      {
+       "message": "codeql auto-detection selected: actions,python",
+       "annotationLevel": "NOTICE"
+      }
+     ]
+    },
+    "checkSuite": {
+     "status": "COMPLETED",
+     "workflowRun": {
+      "databaseId": 52343812567,
+      "runNumber": 957,
+      "event": "pull_request",
+      "createdAt": "2026-12-28T17:06:46Z",
+      "url": "https://github.com/lufox-digital/jira-skill/actions/runs/52343812567",
+      "workflow": {
+       "databaseId": 296891947,
+       "name": "Security",
+       "resourcePath": "/lufox-digital/jira-skill/actions/workflows/security.yml"
+      }
+     }
+    }
+   },
+   {
+    "__typename": "CheckRun",
+    "id": "CR_kwDOQRFGrs8AAAAlsaiyFQ",
+    "name": "codeql / Analyze (actions)",
+    "conclusion": "SUCCESS",
+    "status": "COMPLETED",
+    "detailsUrl": "https://github.com/lufox-digital/jira-skill/actions/runs/52343812567/job/161894412821",
+    "startedAt": "2026-12-28T17:08:06Z",
+    "steps": {
+     "totalCount": 13
+    },
+    "annotations": {
+     "nodes": []
+    },
+    "checkSuite": {
+     "status": "COMPLETED",
+     "workflowRun": {
+      "databaseId": 52343812567,
+      "runNumber": 957,
+      "event": "pull_request",
+      "createdAt": "2026-12-28T17:06:46Z",
+      "url": "https://github.com/lufox-digital/jira-skill/actions/runs/52343812567",
+      "workflow": {
+       "databaseId": 296891947,
+       "name": "Security",
+       "resourcePath": "/lufox-digital/jira-skill/actions/workflows/security.yml"
+      }
+     }
+    }
+   },
+   {
+    "__typename": "CheckRun",
+    "id": "CR_kwDOQRFGrs8AAAAlsaixnA",
+    "name": "codeql / Analyze (python)",
+    "conclusion": "SUCCESS",
+    "status": "COMPLETED",
+    "detailsUrl": "https://github.com/lufox-digital/jira-skill/actions/runs/52343812567/job/161894412700",
+    "startedAt": "2026-12-28T17:08:17Z",
+    "steps": {
+     "totalCount": 13
+    },
+    "annotations": {
+     "nodes": []
+    },
+    "checkSuite": {
+     "status": "COMPLETED",
+     "workflowRun": {
+      "databaseId": 52343812567,
+      "runNumber": 957,
+      "event": "pull_request",
+      "createdAt": "2026-12-28T17:06:46Z",
+      "url": "https://github.com/lufox-digital/jira-skill/actions/runs/52343812567",
+      "workflow": {
+       "databaseId": 296891947,
+       "name": "Security",
+       "resourcePath": "/lufox-digital/jira-skill/actions/workflows/security.yml"
+      }
+     }
+    }
+   },
+   {
+    "__typename": "CheckRun",
+    "id": "CR_kwDOQRFGrs8AAAAlsbX08g",
+    "name": "All security checks",
+    "conclusion": "SUCCESS",
+    "status": "COMPLETED",
+    "detailsUrl": "https://github.com/lufox-digital/jira-skill/actions/runs/52343812567/job/161895281906",
+    "startedAt": "2026-12-28T17:09:46Z",
+    "steps": {
+     "totalCount": 6
+    },
+    "annotations": {
+     "nodes": []
+    },
+    "checkSuite": {
+     "status": "COMPLETED",
+     "workflowRun": {
+      "databaseId": 52343812567,
+      "runNumber": 957,
+      "event": "pull_request",
+      "createdAt": "2026-12-28T17:06:46Z",
+      "url": "https://github.com/lufox-digital/jira-skill/actions/runs/52343812567",
+      "workflow": {
+       "databaseId": 296891947,
+       "name": "Security",
+       "resourcePath": "/lufox-digital/jira-skill/actions/workflows/security.yml"
+      }
+     }
+    }
+   },
+   {
+    "__typename": "CheckRun",
+    "id": "CR_kwDOQRFGrs8AAAAlsa4mrg",
+    "name": "CodeQL",
+    "conclusion": "SUCCESS",
+    "status": "COMPLETED",
+    "detailsUrl": "https://github.com/lufox-digital/jira-skill/runs/161894770350",
+    "startedAt": "2026-12-28T17:08:34Z",
+    "steps": {
+     "totalCount": 0
+    },
+    "annotations": {
+     "nodes": []
+    },
+    "checkSuite": {
+     "status": "COMPLETED",
+     "workflowRun": null
+    }
+   },
+   {
+    "__typename": "CheckRun",
+    "id": "CR_kwDOQRFGrs8AAAAlsaK23A",
+    "name": "Opengrep OSS",
+    "conclusion": "SUCCESS",
+    "status": "COMPLETED",
+    "detailsUrl": "https://github.com/lufox-digital/jira-skill/runs/161894020828",
+    "startedAt": "2026-12-28T17:07:21Z",
+    "steps": {
+     "totalCount": 0
+    },
+    "annotations": {
+     "nodes": []
+    },
+    "checkSuite": {
+     "status": "COMPLETED",
+     "workflowRun": null
+    }
+   },
+   {
+    "__typename": "CheckRun",
+    "id": "CR_kwDOQRFGrs8AAAAlsaM3pQ",
+    "name": "betterleaks",
+    "conclusion": "SUCCESS",
+    "status": "COMPLETED",
+    "detailsUrl": "https://github.com/lufox-digital/jira-skill/runs/161894053797",
+    "startedAt": "2026-12-28T17:07:25Z",
+    "steps": {
+     "totalCount": 0
+    },
+    "annotations": {
+     "nodes": []
+    },
+    "checkSuite": {
+     "status": "COMPLETED",
+     "workflowRun": null
+    }
+   },
+   {
+    "__typename": "CheckRun",
+    "id": "CR_kwDOQRFGrs8AAAAlsaX-Pg",
+    "name": "zizmor",
+    "conclusion": "SUCCESS",
+    "status": "COMPLETED",
+    "detailsUrl": "https://github.com/lufox-digital/jira-skill/runs/161894235710",
+    "startedAt": "2026-12-28T17:07:43Z",
+    "steps": {
+     "totalCount": 0
+    },
+    "annotations": {
+     "nodes": []
+    },
+    "checkSuite": {
+     "status": "COMPLETED",
+     "workflowRun": null
+    }
+   },
+   {
+    "__typename": "CheckRun",
+    "id": "CR_kwDOQRFGrs8AAAAlsaetaw",
+    "name": "CodeRabbit",
+    "conclusion": "SUCCESS",
+    "status": "COMPLETED",
+    "detailsUrl": "https://app.coderabbit.ai/change-stack/lufox-digital/jira-skill/pull/417?scope=ghh_OusAJGA4HG8ljoOV0wJvVx8NmnZIjc2DdjmxOu0xZWA",
+    "startedAt": "2026-12-28T17:07:53Z",
+    "steps": {
+     "totalCount": 0
+    },
+    "annotations": {
+     "nodes": []
+    },
+    "checkSuite": {
+     "status": "COMPLETED",
+     "workflowRun": null
+    }
+   },
+   {
+    "__typename": "CheckRun",
+    "id": "CR_kwDOQRFGrs8AAAAlsZzvRA",
+    "name": "DCO",
+    "conclusion": "SUCCESS",
+    "status": "COMPLETED",
+    "detailsUrl": "https://probot.github.io/apps/dco/",
+    "startedAt": "2026-12-28T17:06:44Z",
+    "steps": {
+     "totalCount": 0
+    },
+    "annotations": {
+     "nodes": []
+    },
+    "checkSuite": {
+     "status": "COMPLETED",
+     "workflowRun": null
+    }
+   },
+   {
+    "__typename": "CheckRun",
+    "id": "CR_kwDOQRFGrs8AAAAlsaD1eg",
+    "name": "SonarCloud Code Analysis",
+    "conclusion": "SUCCESS",
+    "status": "COMPLETED",
+    "detailsUrl": "https://sonarcloud.io/dashboard?id=netresearch_jira-skill&pullRequest=417",
+    "startedAt": "2026-12-28T17:06:49Z",
+    "steps": {
+     "totalCount": 0
+    },
+    "annotations": {
+     "nodes": [
+      {
+       "message": "\nSee more on https://sonarcloud.io/project/issues?id=netresearch_jira-skill&issues=AaK9nsWj5h76RDojfnpg&open=AaK9nsWj5h76RDojfnpg&pullRequest=417",
+       "annotationLevel": "WARNING"
+      }
+     ]
+    },
+    "checkSuite": {
+     "status": "COMPLETED",
+     "workflowRun": null
+    }
+   }
+  ]
+ }
+}

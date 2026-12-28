@@ -697,7 +697,7 @@ collect_raw() {
               steps(first:1){ totalCount }
               annotations(first:10){ nodes{ message annotationLevel } }
               checkSuite{ status workflowRun{ databaseId runNumber event createdAt url
-                workflow{ databaseId name } } } }
+                workflow{ databaseId name resourcePath } } } }
             ... on StatusContext{ id context state targetUrl }
           } } } } } }
       }
@@ -718,7 +718,7 @@ collect_context_page() {
         __typename
         ... on CheckRun{id name conclusion status detailsUrl startedAt
           steps(first:1){totalCount} annotations(first:10){nodes{message annotationLevel}}
-          checkSuite{status workflowRun{databaseId runNumber event createdAt url workflow{databaseId name}}}}
+          checkSuite{status workflowRun{databaseId runNumber event createdAt url workflow{databaseId name resourcePath}}}}
         ... on StatusContext{id context state targetUrl}
       }}}
     }}}
@@ -1070,6 +1070,7 @@ investigate_evidence() {
   tmp=$(mktemp -d) || return 1
   if raw=$(gh api --paginate "repos/$REPO/commits/$head_oid/check-runs?per_page=100" 2>/dev/null) \
      && jq -sc '[.[].check_runs[]? | {name, status, conclusion, started_at,
+                                     run: ([.details_url // "" | capture("/actions/runs/(?<id>[0-9]+)").id] | first),
                                      app: {id: .app.id}, check_suite: {id: .check_suite.id}}]' \
           <<<"$raw" >"$tmp/cr" 2>/dev/null; then cr_ok=true; else echo null >"$tmp/cr"; fi
   if raw=$(gh api --paginate "repos/$REPO/commits/$head_oid/check-suites?per_page=100" 2>/dev/null) \

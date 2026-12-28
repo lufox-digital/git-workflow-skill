@@ -84,6 +84,9 @@
                 run: (.checkSuite.workflowRun.databaseId // null),
                 run_number: (.checkSuite.workflowRun.runNumber // null),
                 workflow: (.checkSuite.workflowRun.workflow.databaseId // null),
+                # The file first: two workflow files can carry the same name:.
+                workflow_label: ((.checkSuite.workflowRun.workflow // {})
+                                 | (.resourcePath // "" | split("/") | last) // .name),
                 event: (.checkSuite.workflowRun.event // null),
                 run_created: (.checkSuite.workflowRun.createdAt // null),
                 suite_done: ((.checkSuite.status // "COMPLETED") == "COMPLETED"),
@@ -100,19 +103,29 @@
     # One head can carry several check-runs of the SAME name: a close/reopen,
     # a workflow_dispatch or a `gh run rerun` of a superseded run starts a new
     # run whose rows join the old ones in the rollup instead of replacing
-    # them. The GitHub merge state reads only the newest row per name; counting
+    # them. The GitHub merge state reads only the newest of these rows; counting
     # the old one answered triage-ci on a CLEAN pull request, and pr-merge.sh
     # refused a merge the gate had already opened (t3x-nr-image-optimize#173:
     # fuzz red at 15:03, green at 18:30, one SHA). Keep the newest row per
-    # name — and a row that has not finished outranks every finished one
+    # name and workflow — and a row that has not finished outranks every finished one
     # regardless of timestamp: a re-run sits in the queue with startedAt
     # null, and ranking it by "" would hand the name back to the finished
     # row it is about to replace. Status contexts carry no startedAt and are
     # unique per context, so the fallback only ever compares a row with
     # itself.
-    | ($checks | group_by(.name)
+    # Two WORKFLOWS that report the same name do not replace each other: GitHub
+    # keeps the pull request BLOCKED while one of them is red
+    # (lufox-digital/jira-skill#417: lint.yml green, validate.yml red, both with
+    # the job "Skill Validation"). A name that is left more than once gets the
+    # workflow file in its label.
+    | ($checks | group_by([.name, .workflow])
                | map(max_by([(if .state == "QUEUED" or .state == "PENDING" then 1 else 0 end),
-                             (.started // "")]))) as $checks
+                             (.started // "")]))
+               | group_by(.name)
+               | map(if length > 1
+                     then map(.label = "\(.name) [\(.workflow_label // "no workflow")]")
+                     else map(.label = .name) end)
+               | add // []) as $checks
     # Effective required contexts are the UNION of both sources. The rules
     # endpoint misses classic branch protection and classic protection misses
     # rulesets, and a repository can carry either or both. Taking only the
@@ -164,16 +177,21 @@
         | {name, suite_status: .checkSuite.status, run: .checkSuite.workflowRun}]) as $wf_rows
     | (if ($rollup_conn.pageInfo.hasNextPage // false) then []
        else [$required[] as $c
-             | ([$wf_rows[] | select(.name == $c)] | max_by(.run.runNumber)) as $src
-             | select($src != null)
-             | ([$wf_rows[] | select(.run.workflow.databaseId == $src.run.workflow.databaseId
-                                     and .run.event == $src.run.event)]
-                | max_by(.run.runNumber)) as $latest
-             | select($latest.run.runNumber > $src.run.runNumber
-                      and $latest.suite_status == "COMPLETED")
-             | {context: $c, workflow: $src.run.workflow.name,
-                reported_in: ($src.run | {run_id: .databaseId, run_number: .runNumber, event, created_at: .createdAt, url}),
-                newest_run: ($latest.run | {run_id: .databaseId, run_number: .runNumber, event, created_at: .createdAt, url})}]
+             # Per workflow: run numbers of two workflows do not compare. While
+             # one of several workflows reports $c in its newest run, a stale row
+             # of another one is no proven cause, so nothing is flagged.
+             | [[$wf_rows[] | select(.name == $c)] | group_by(.run.workflow.databaseId)[]
+                | max_by(.run.runNumber) as $src
+                | ([$wf_rows[] | select(.run.workflow.databaseId == $src.run.workflow.databaseId
+                                        and .run.event == $src.run.event)]
+                   | max_by(.run.runNumber)) as $latest
+                | if $latest.run.runNumber > $src.run.runNumber
+                     and $latest.suite_status == "COMPLETED"
+                  then {context: $c, workflow: $src.run.workflow.name,
+                        reported_in: ($src.run | {run_id: .databaseId, run_number: .runNumber, event, created_at: .createdAt, url}),
+                        newest_run: ($latest.run | {run_id: .databaseId, run_number: .runNumber, event, created_at: .createdAt, url})}
+                  else null end]
+             | select(all(. != null))[]]
        end) as $stale_required
     | ([$r[]? | .type] | unique) as $ruletypes
     | (($ruletypes | index("copilot_code_review")) != null) as $needs_copilot
@@ -558,9 +576,9 @@
     # the later row is the answer and the cancelled one is a leftover. One that
     # never reported again is genuinely unmet and still shuts the gate — but it
     # needs a re-run, not a fix, so it is named separately either way.
-    | ([$checks[] | select(.state=="PASS" or .state=="SKIP" or .state=="FAIL") | .name]) as $reported
-    | ($checks | map(select(.state=="CANCEL" and (.name as $n | $reported | index($n)))))     as $stale
-    | ($checks | map(select(.state=="CANCEL" and (.name as $n | $reported | index($n)) == null))) as $cancelled_all
+    | ([$checks[] | select(.state=="PASS" or .state=="SKIP" or .state=="FAIL") | .label]) as $reported
+    | ($checks | map(select(.state=="CANCEL" and (.label as $n | $reported | index($n)))))     as $stale
+    | ($checks | map(select(.state=="CANCEL" and (.label as $n | $reported | index($n)) == null))) as $cancelled_all
     # A cancelled row is SUPERSEDED while a newer run of its workflow on this
     # head has not finished (#439): that run will report the context again, and
     # re-running the cancelled one cancels it when the concurrency group is
@@ -580,7 +598,7 @@
            | max_by(.run_number)) as $newer
         | select($newer != null)
         | . + {newer_run: $newer.id}]) as $superseded
-    | ($cancelled_all | map(select(.name as $n | ($superseded | map(.name) | index($n)) == null))) as $cancelled
+    | ($cancelled_all | map(select(.label as $n | ($superseded | map(.label) | index($n)) == null))) as $cancelled
     | ($checks | map(select(.state=="NOSTART"))) as $not_started
     | ($checks | map(select(.state=="PASS" and .failure_annotation != null))) as $passed_with_failure
     | (($checks | map(select(.state=="FAIL"))) + $cancelled + $not_started) as $failing
@@ -625,17 +643,17 @@
           # Flattened: where the name: of a workflow is an unevaluated expression the
           # check-run name arrives with newlines in it and would break the
           # single-line summary into fragments.
-          cancelled: ($cancelled|map(.name|gsub("\\s+";" ")|.[0:90])),
+          cancelled: ($cancelled|map(.label|gsub("\\s+";" ")|.[0:90])),
           # The run each cancelled row came from, in the order of `cancelled`;
           # null for a check run of another app.
           cancelled_runs: ($cancelled|map(.run)),
           # Cancelled rows a newer, unfinished run of the same workflow
           # replaces: wait for that run, never re-run the old one (#439).
-          superseded: ($superseded|map({name: (.name|gsub("\\s+";" ")|.[0:90]), run, newer_run})),
-          not_started: ($not_started|map(.name|gsub("\\s+";" ")|.[0:90])),
+          superseded: ($superseded|map({name: (.label|gsub("\\s+";" ")|.[0:90]), run, newer_run})),
+          not_started: ($not_started|map(.label|gsub("\\s+";" ")|.[0:90])),
           # Green checks whose run carries a failure annotation; display, and
           # pr-merge.sh refuses them without --accept-step-failures.
-          passed_with_failure: ($passed_with_failure|map({name: (.name|gsub("\\s+";" ")|.[0:90]),
+          passed_with_failure: ($passed_with_failure|map({name: (.label|gsub("\\s+";" ")|.[0:90]),
                                                          message: (.failure_annotation|gsub("\\s+";" ")|.[0:200]),
                                                          url})),
           # The runs to re-run, and which of them still have a job going: a
@@ -650,12 +668,12 @@
                                   | unique),
           # Failures other than not-started ones. Empty while failing is not
           # means every red row is one nobody can fix in the PR.
-          failing_other: ($failing|map(select(.state != "NOSTART"))|map(.name)),
-          failing_required_other: ($failing_required|map(select(.state != "NOSTART"))|map(.name)),
-          failing: ($failing|map(.name)),
-          failing_required: ($failing_required|map(.name)),
-          pending_required: ($pending_required|map(.name)),
-          queued_required: ($queued_required|map(.name)),
+          failing_other: ($failing|map(select(.state != "NOSTART"))|map(.label)),
+          failing_required_other: ($failing_required|map(select(.state != "NOSTART"))|map(.label)),
+          failing: ($failing|map(.label)),
+          failing_required: ($failing_required|map(.label)),
+          pending_required: ($pending_required|map(.label)),
+          queued_required: ($queued_required|map(.label)),
           queued_minutes: $queued_minutes,
           failing_urls: ($failing|map(.url)),
           # Failing rows of pull_request runs created before the newest commit
@@ -675,7 +693,7 @@
                                 | if $bt == null then []
                                   else [$failing[] | select(.state != "NOSTART"
                                           and .event == "pull_request"
-                                          and .run_created != null and .run_created < $bt) | .name]
+                                          and .run_created != null and .run_created < $bt) | .label]
                                   end),
           base_tip: (($p.baseRef.target // null)
                      | if . == null or .oid == null then null
