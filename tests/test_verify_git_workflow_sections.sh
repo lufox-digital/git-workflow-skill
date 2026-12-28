@@ -84,6 +84,23 @@ git -C "$repo" worktree add -q "$WORK/wt" -b side 2>/dev/null
 check "a worktree is recognised as a repository" 0 \
     "$(grep -c 'Not a git repository' <<<"$(bash "$SCRIPT" "$WORK/wt" 2>&1)")"
 
+# A mail quotes its seventh reply level with the closing marker. That is no
+# conflict; the same line in a text file is one, and so is a mail that holds an
+# opening and a closing marker.
+mails="$WORK/mails"
+git init -q -b main "$mails"
+printf 'a\r\n>>>>>>> seven levels\r\n' > "$mails/a.eml"; cp "$mails/a.eml" "$mails/b.EML"
+git -C "$mails" add -A
+check "a mail with seven quote levels is no conflict" 1 \
+    "$(grep -c 'No conflict markers found' <<<"$(bash "$SCRIPT" "$mails" 2>&1)")"
+cp "$mails/a.eml" "$mails/c.txt"; git -C "$mails" add -A
+check "the same line in a text file is reported" 1 \
+    "$(grep -c '^   c.txt$' <<<"$(bash "$SCRIPT" "$mails" 2>&1)")"
+rm "$mails/c.txt"
+printf '<<<<<<< HEAD\na\n=======\nb\n>>>>>>> x\n' > "$mails/d.eml"; git -C "$mails" add -A
+check "a mail with a whole conflict is reported" 1 \
+    "$(grep -c '^   d.eml$' <<<"$(bash "$SCRIPT" "$mails" 2>&1)")"
+
 # A directory that is genuinely not a repository still fails.
 mkdir -p "$WORK/plain"
 out_plain=$(bash "$SCRIPT" "$WORK/plain" 2>&1)

@@ -122,6 +122,30 @@ git -C "$repo" add guide.md
 out=$(marker_gate "$repo" "git commit -m 'docs: add stray marker'")
 check "a marker added to a file with an example is denied" 1 "$(grep -ci 'deny' <<<"$out")"
 
+# A mail quotes its seventh reply level with `>>>>>>> `. That is no marker, also
+# with an upper-case suffix and CRLF line ends; a whole conflict in a mail is one.
+repo="$WORK/cm-mail"
+mkdir -p "$repo"
+git -C "$repo" init -q -b main
+git -C "$repo" config user.name t; git -C "$repo" config user.email t@e.com
+printf 'Subject: Re: x\r\n\r\n>>>>>> six levels\r\n>>>>>>> seven levels\r\n' > "$repo/Msg-1.eml"
+cp "$repo/Msg-1.eml" "$repo/Msg-2.EML"
+git -C "$repo" add -A
+out=$(marker_gate "$repo" "git commit -m 'docs: file a mail'")
+check "a mail with seven quote levels is not denied" 0 "$(grep -ci 'deny' <<<"$out")"
+
+cp "$repo/Msg-1.eml" "$repo/notes.txt"
+git -C "$repo" add notes.txt
+out=$(marker_gate "$repo" "git commit -m 'docs: the same line in a text file'")
+check "the same line outside a mail file is still denied" 1 "$(grep -ci 'deny' <<<"$out")"
+check "only the text file is named" 0 "$(grep -ci 'Msg-' <<<"$out")"
+git -C "$repo" rm -q --cached notes.txt
+
+printf 'Subject: x\r\n\r\n<<<<<<< HEAD\r\nours\r\n=======\r\ntheirs\r\n>>>>>>> other\r\n' > "$repo/Msg-3.eml"
+git -C "$repo" add Msg-3.eml
+out=$(marker_gate "$repo" "git commit -m 'docs: a mail with a conflict'")
+check "a whole conflict in a mail is denied" 1 "$(grep -ci 'deny' <<<"$out")"
+
 # A file whose committed content is not valid UTF-8 still gets its staged
 # markers counted; a decoding error must not end the gate without a verdict.
 repo="$WORK/cm-bin"

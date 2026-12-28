@@ -301,9 +301,16 @@ echo "=== Conflict Markers ==="
 # code, and an extension allow-list silently passes those. Anchored at line
 # start, and WITHOUT a bare "=======" branch — that is an ordinary RST section
 # underline and would report every docs tree as conflicted.
-CONFLICT_FILES=$(git grep -lE '^(<<<<<<< |>>>>>>> )' -- . 2>/dev/null | head -5)
+# A mail quotes its seventh reply level with ">>>>>>> ", so a mail file counts only
+# when it holds an opening and a closing marker.
+CONFLICT_FILES=$({
+    git grep -lE '^(<<<<<<< |>>>>>>> )' -- . ':(exclude,icase)*.eml' ':(exclude,icase)*.mbox'
+    git grep -l --all-match -e '^<<<<<<< ' -e '^>>>>>>> ' -- ':(icase)*.eml' ':(icase)*.mbox'
+} 2>/dev/null | head -5)
 if [[ -z "$CONFLICT_FILES" ]] && ! git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-    CONFLICT_FILES=$(grep -rlE '^(<<<<<<< |>>>>>>> )' . 2>/dev/null | grep -v node_modules | grep -v vendor | head -5)
+    # Outside a git repository this search leaves out mail files completely: grep
+    # cannot ask for both markers in one file.
+    CONFLICT_FILES=$(grep -rlE --exclude='*.[eE][mM][lL]' --exclude='*.[mM][bB][oO][xX]' '^(<<<<<<< |>>>>>>> )' . 2>/dev/null | grep -v node_modules | grep -v vendor | head -5)
 fi
 if [[ -n "$CONFLICT_FILES" ]]; then
     echo "❌ Conflict markers found in files:"

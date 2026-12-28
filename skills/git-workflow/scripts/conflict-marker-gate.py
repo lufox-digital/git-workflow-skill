@@ -41,6 +41,11 @@ import sys
 # a legitimate RST section underline and would fire on every docs commit.
 MARKER = re.compile(rb"^(<<<<<<< |>>>>>>> )", re.MULTILINE)
 
+# A mail quotes each earlier reply with one more `>`, so its seventh level starts
+# with `>>>>>>> ` and is no marker. In a mail file only a whole conflict counts:
+# the opening line, the separator and the closing line, in this order.
+MAIL_SUFFIXES = (b".eml", b".mbox")
+
 GUIDANCE = (
     "Staged content still contains merge-conflict markers ({files}). "
     "A resolver that exits non-zero does not stop a following `git add && git commit` "
@@ -117,8 +122,30 @@ def commit_locations(command):
     return commits
 
 
+def whole_conflicts(content):
+    """Number of whole conflicts in CONTENT, read line by line in one pass.
+
+    No regular expression: with many opening lines and no closing one, a lazy
+    match over lines takes quadratic time, and a mail comes from outside.
+    """
+    count = 0
+    expected = b"<<<<<<< "
+    for line in content.split(b"\n"):
+        if expected == b"=======":
+            if line.rstrip(b"\r") == expected:
+                expected = b">>>>>>> "
+        elif line.startswith(expected):
+            if expected == b">>>>>>> ":
+                count += 1
+                expected = b"<<<<<<< "
+            else:
+                expected = b"======="
+    return count
+
+
 def marker_count(location, revision_path):
-    """Conflict markers in a blob such as ':path' or 'HEAD:path'.
+    """Conflict markers in a blob such as ':path' or 'HEAD:path', whole conflicts
+    in a mail file.
 
     0 when the path does not exist there (a new file). None when the path
     exists but its blob cannot be read, e.g. a partial clone that lacks it:
@@ -145,6 +172,8 @@ def marker_count(location, revision_path):
     )
     if blob.returncode != 0:
         return None
+    if revision_path.lower().endswith(MAIL_SUFFIXES):
+        return whole_conflicts(blob.stdout)
     return len(MARKER.findall(blob.stdout))
 
 
