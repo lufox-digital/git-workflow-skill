@@ -132,6 +132,44 @@ git grep -l <purged-artifact> HEAD   # verify against the COMMIT, not the worktr
 Run the second command bare — behind a pipe (`| head`) `$?` is the pipe
 tail's, and a "found it" exit code reads as clean.
 
+### Fold a late change into an early commit when later commits touch the same lines
+
+`git commit --fixup` with `--autosquash` stops at a conflict when a later commit
+changed the lines beside the fix. A changelog fragment that gets one entry per
+commit and the import block of a test file do that on every round of review.
+When the files on disk are already right, rebuild the commits from them instead
+of resolving the same conflict once per commit. If a rebase is stopped, note what
+you edited since the stop, run `git rebase --abort`, and make the same edits in
+the files of the branch tip. Do not copy the files of the stopped rebase over
+them: they lack the lines of the later commits. Commit the late change on top,
+with any message. Then, from the root of the repository:
+
+```bash
+# stops at uncommitted files and at a backup from before
+[ -z "$(git status --porcelain --untracked-files=all)" ] && git branch backup-rebuild &&
+  base=$(git merge-base HEAD origin/main) &&
+  git log --reverse --format='%h %s' "$base..HEAD" && # the messages to reuse, but none of a late change or a fixup!
+  git reset "$base"                                   # moves the branch, keeps the files
+```
+
+For each commit but the last, write each file as it belongs to that commit, then
+run `git add -- <files> && git commit -S --signoff -C <old commit>`. Before the
+`git add` of the last commit, take the final files with
+`git restore --source=backup-rebuild -- .`. Then compare, and test each commit:
+
+```bash
+[ "$(git rev-parse 'HEAD^{tree}')" = "$(git rev-parse 'backup-rebuild^{tree}')" ] && echo "same tree"
+git rebase --exec '<test command>' "$(git merge-base HEAD origin/main)"
+```
+
+`same tree` proves that the result has the content of the old branch. Without it,
+read `git diff backup-rebuild HEAD`. After the push, delete the backup with
+`git branch -D backup-rebuild`.
+
+Check the exit code of every rebase before the next step. While a rebase is
+stopped, the branch name still points to its old commits, and `git push origin
+<branch>` sends those without an error.
+
 ### Interactive Rebase
 
 ```bash
