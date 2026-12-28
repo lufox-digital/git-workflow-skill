@@ -146,7 +146,7 @@ with any message. Then, from the root of the repository:
 
 ```bash
 # stops at uncommitted files and at a backup from before
-[ -z "$(git status --porcelain)" ] && git branch backup-rebuild &&
+[ -z "$(git status --porcelain --untracked-files=all)" ] && git branch backup-rebuild &&
   base=$(git merge-base HEAD origin/main) &&
   git log --reverse --format='%h %s' "$base..HEAD" && # the messages to reuse, but none of a late change or a fixup!
   git reset "$base"                                   # moves the branch, keeps the files
