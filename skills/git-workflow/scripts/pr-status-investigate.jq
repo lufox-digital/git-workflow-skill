@@ -17,6 +17,10 @@
     | (if ($rollup_conn.pageInfo.hasNextPage | type) == "boolean"
        then $rollup_conn.pageInfo.hasNextPage else (($rollup | length) >= 100) end) as $truncated
     | ([$rollup[] | (.name // .context)]) as $rollup_names
+    # REST rows name their run in details_url but not its workflow; the rollup
+    # knows the workflow of each run.
+    | ([$rollup[] | .checkSuite.workflowRun // empty | select(.workflow != null)
+        | {key: (.databaseId | tostring), value: .workflow.databaseId}] | from_entries) as $workflow_of
     | (($prot | type) == "object") as $has_prot
     | ([$p.reviews.nodes[]? | select(.commit.oid == $head)
         | select(.author.login != $p.author.login) | select(.state == "APPROVED")
@@ -50,7 +54,11 @@
            elif $q.integration_id == null then $runs
            else [$runs[] | select(.app.id == $q.integration_id)] end) as $matching
         | (if ($matching // []) | length == 0 then null
-           else ($matching | max_by([(if .status != "completed" then 1 else 0 end), (.started_at // "")])) end) as $latest
+           # The newest row per workflow, and of these a red one first: rows of
+           # two workflows do not replace each other (see pr-status-evaluate.jq).
+           else ($matching | group_by($workflow_of[.run // ""])
+                 | map(max_by([(if .status != "completed" then 1 else 0 end), (.started_at // "")]))
+                 | (map(select(.conclusion as $c | ["success", "skipped", "neutral"] | index($c) | not)) + .)[0]) end) as $latest
         | ([$rollup[] | select(.context == $q.context) | .state] | first) as $status_state
         | {context: $q.context, source: $q.source,
            required_integration_id: ($q.integration_id // "any"),

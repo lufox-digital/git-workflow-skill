@@ -143,16 +143,30 @@ name shows two identical entries and looks harmless.
 place. Verified on two pull requests where a rerun turned a red check green:
 one entry each, conclusion `success`.
 
+**Two workflows can report the same check name, and then each row counts.** Only a
+newer run of the same workflow replaces an old row. GitHub keeps the pull request
+`BLOCKED` while a required check is red in one of the two workflows. On
+lufox-digital/jira-skill#417, `lint.yml` and `validate.yml` both have the
+workflow name `Lint` and the check `Skill Validation / Skill Validation`. The one
+from `lint.yml` was green and newer, the one from `validate.yml` was red.
+`gh pr checks` hides such a red row: it keeps the newest row per check name,
+workflow name and event (`eliminateDuplicates` in gh 2.108.0).
+
 So when the question is "is this pull request green now":
 
 ```bash
-# Right: gh pr checks reports the latest attempt per check
-gh pr checks "$PR" --repo "$R" --json name,bucket
+# Right: the newest row per check and workflow. When two workflows share a check
+# name, a red check is shown with the workflow file. --json also lists the open
+# required checks that way, in checks.pending_required.
+bash "$GW/scripts/pr-status.sh" -R "$R" "$PR"
 
-# If you must use the API, keep only the newest run per name
-gh api "repos/$R/commits/$SHA/check-runs?per_page=100" --paginate \
-  --jq '[.check_runs[]] | group_by(.name)
-        | map(max_by(.started_at)) | map(select(.conclusion == "failure")) | length'
+# Without that script: each Actions run of the commit that is not green, newest run
+# per workflow and event. Checks of other apps, such as SonarCloud, are not in it.
+gh api "repos/$R/actions/runs?head_sha=$SHA&per_page=100" --paginate --slurp \
+  | jq -r '[.[].workflow_runs[]] | group_by([.workflow_id, .event])
+           | map(max_by(.run_number)) | .[]
+           | select(.conclusion | IN("success", "skipped", "neutral") | not)
+           | "\(.conclusion // .status) \(.path) \(.html_url)"'
 ```
 
 ### Ask which step failed before reading any log
