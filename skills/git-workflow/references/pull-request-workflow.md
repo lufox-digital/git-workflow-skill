@@ -1387,15 +1387,19 @@ the captured text:
 ```
 
 Produce them the same way: run the old and the new code against the *same*
-input. A stub server, a fixture, or `git checkout <base> -- <file>` for one run
-and back again all work, and take a couple of minutes:
+input. A stub server, a fixture, or a second worktree with the base all work, and
+take a couple of minutes:
 
 ```bash
 run_it > after.txt
-git checkout <base> -- src/Thing.php   # old behaviour; <base> is the PR's target, not always main
-run_it > before.txt
-git checkout HEAD -- src/Thing.php     # restore; verify with git status
+git worktree add --detach /abs/path/baseline <base>   # <base> is the PR's target, not always main
+(cd /abs/path/baseline && run_it) > before.txt        # install its dependencies first
+git worktree remove /abs/path/baseline
 ```
+
+Do not use `git checkout <base> -- <file>` and back for this: it discards an
+uncommitted change without a warning (see `advanced-git.md`, "Never
+`git checkout <ref> -- <path>` while the change is uncommitted").
 
 Say in the body that the transcripts are captured output rather than
 illustrations — the difference matters to a reviewer deciding how much to trust
@@ -1580,12 +1584,12 @@ remote, and the hash belongs in it by lookup — `git rev-parse --short HEAD` or
 `git log -1 --format=%h` — never typed from memory. A reader who follows a
 wrong hash finds nothing, and the claim it supported becomes unverifiable.
 
-That ordering has a second, sharper reason: **a denied command loses every side
-effect it contained.** Bundling the push, a heredoc that writes the body file,
-and `gh pr edit --body-file` into one shell invocation means a gate that rejects
-any part of it rejects all of it — and the parts that already ran do not roll
-back. Observed: the push landed, the heredoc never ran because the same call was
-rejected for naming a not-yet-pushed hash, and the following command failed with
+That ordering has a second, sharper reason: **a denied call runs none of its
+parts.** Bundling the push, a heredoc that writes the body file, and
+`gh pr edit --body-file` into one shell invocation means a gate that rejects any
+part of it rejects all of it, before anything runs. Observed: the body file was
+missing, because the call that should have written it was rejected for naming a
+not-yet-pushed hash, and the following command failed with
 `no such file or directory` — a confusing error two steps downstream of the
 actual refusal.
 
@@ -1596,8 +1600,8 @@ git rev-parse --short HEAD          # take the hash from here
 # …write body.md…
 gh pr edit 123 --body-file body.md
 
-# ❌ One call: the gate rejects the whole thing, the push already happened,
-#    and the body file that the next step needs was never created
+# ❌ One call: the gate rejects the whole thing. Nothing is pushed, and the body
+#    file that the next step needs was never created
 git push && cat > body.md <<'EOF' … EOF && gh pr edit 123 --body-file body.md
 ```
 
@@ -4039,10 +4043,12 @@ gh api "repos/$R/contents/.github/workflows" --jq '.[].name'
   hand; bring the PR green and let the workflow land it. If it is green and
   still open, the workflow ran before the checks passed — re-run it rather than
   merging (`gh run rerun <id>` on that workflow's run for the PR's head SHA).
-- **No such workflow** → the rule does not apply. Merging bot PRs by hand is not
-  forbidden, it is simply unautomated: report the stranded PRs and the missing
-  automation instead of leaving them to rot. Flag security updates and majors
-  separately — a `tar` advisory fix and a `jest` v30 major do not carry the same
+- **No such workflow** → add it, in a pull request of its own. After its merge,
+  trigger each open bot PR once, because the workflow starts on an event of the PR:
+  `@dependabot rebase` in a comment, or the rebase checkbox of Renovate. Do not
+  merge them by hand meanwhile: that hides the missing automation. Report the
+  stranded PRs together with that pull request, and
+  name security updates and majors separately — a `tar` advisory fix and a `jest` v30 major do not carry the same
   risk and should not be swept together.
 
 Also note: queue membership is GraphQL-only — `isInMergeQueue` /

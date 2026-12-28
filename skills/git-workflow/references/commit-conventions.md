@@ -123,15 +123,18 @@ refactor(modal): ...
 
 ### Body
 
-**Write multi-line or special-char bodies to a file, not inline `-m`.** The shell parses a double-quoted `-m "..."` before git sees it: an *unescaped* `"` in the body closes the string early, after which a bare `&` backgrounds the fragment and the message silently truncates (a tell-tale `... command not found` may scroll past). Even with the quotes balanced, the shell still expands `$var`, `` `cmd` ``/`$(...)`, and backslashes inside double quotes, so a body containing those is altered. A file or a *single-quoted* heredoc (`<<'EOF'`) sidesteps all of it — the text is passed verbatim:
+**Write multi-line or special-char bodies to a file, not inline `-m`.** The shell parses a double-quoted `-m "..."` before git sees it: an *unescaped* `"` in the body closes the string early, after which a bare `&` backgrounds the fragment and the message silently truncates (a tell-tale `... command not found` may scroll past). Even with the quotes balanced, the shell still expands `$var`, `` `cmd` ``/`$(...)`, and backslashes inside double quotes, so a body containing those is altered. A file sidesteps all of it — the text is passed verbatim:
 
 ```bash
-git commit -S --signoff -F - <<'EOF'
-fix: prevent race condition in order processing
-
-Body may contain "quotes", & ampersands, `backticks` — all literal.
-EOF
+# /abs/path/msg.txt was written by the call before this one
+git commit -S --signoff -F /abs/path/msg.txt
 ```
+
+Write the file in an earlier call and name it with its literal absolute path. A
+gate that checks the message reads the command as text: `-F -` (stdin), a relative
+path and a path in a variable are unreadable to it, and a file that the same call
+writes does not exist yet. Keep the file outside the worktree, so that no `git add`
+reaches it.
 
 **Hard-wrap the commit *body* (~72 cols); don't hard-wrap prose whose wrapping
 you don't control.** The 72-column convention is for commit message bodies —
@@ -288,7 +291,7 @@ gh api /repos/{owner}/{repo}/commits/HEAD --jq '.commit.verification | {verified
 ```bash
 BEFORE=$(git rev-parse HEAD)
 git add -- path/to/file path/to/other
-git commit -s -F msg.txt
+git commit -S --signoff -F /abs/path/msg.txt
 [ "$(git rev-parse HEAD)" != "$BEFORE" ] || { echo "commit aborted — re-stage and retry" >&2; exit 1; }
 git log -1 --format='%h %s'           # now describes YOUR commit
 ```

@@ -227,10 +227,13 @@ the hook names are how you tell which.
 `astral-sh/ruff-pre-commit` by `rev`, while the CI step pins its own
 (`uvx ruff@0.16.0 check`). Measured on the same file: ruff 0.15.14, the
 pre-commit pin, reported `All checks passed!` while ruff 0.16.0, the CI pin,
-failed it on `SIM905`. The rule was newer than the hook. So keep the two pins in
-parity and let dependency updates move them together; when they disagree, the
-CI's version is the one that decides, and running the linter merely "by name" is
-not enough.
+failed it on `SIM905`. The rule was newer than the hook. So let the CI step run
+the newest release of the linter (`uvx ruff@latest`) and raise the `rev` of the
+pre-commit hook with every release, for example with `pre-commit autoupdate` or
+Renovate. When a new release turns CI red, fix the findings, or switch a rule off
+with a written reason; do not pin the linter back. When the two versions disagree,
+the CI's version is the one that decides, and running the linter merely "by name"
+is not enough.
 
 ### The step output of a failed job comes from the RUN's log archive
 
