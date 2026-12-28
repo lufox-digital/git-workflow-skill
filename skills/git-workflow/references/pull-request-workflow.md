@@ -1871,11 +1871,13 @@ Tests are code. A test file, a build script or an install script of an outside
 contributor runs with your rights, and your home directory holds SSH keys, tokens
 and the `gh` login. Do these steps before the first run:
 
-1. Read the diff for code that runs on install, build or test: dependency and
-   lock files, `Makefile`, install scripts, code generators, test setup, workflow
+1. Note the full SHA of the head (`gh pr view <number> --json headRefOid`). Then
+   read the diff of that commit for code that runs on install, build or test:
+   dependency and lock files, `Makefile`, install scripts, code generators, test setup, workflow
    files. A new or changed dependency is foreign code too.
-2. Fetch the head into a new repository that reads none of your git
-   configuration. A checkout in your own repository, also with
+2. Fetch the commit that you read, by its full SHA, into a new repository that
+   reads none of your git configuration. `pull/<number>/head` moves when the
+   contributor pushes, and the run would then execute code that nobody read. A checkout in your own repository, also with
    `git worktree add`, runs your `post-checkout` hook and your `smudge` filters.
    When one of them reads a file of the checkout, it runs what the contributor
    wrote. Files in Git LFS stay pointers in the new repository.
@@ -1894,17 +1896,18 @@ and the `gh` login. Do these steps before the first run:
 dir=$(mktemp -d) && chmod 755 "$dir"   # with all capabilities dropped, root cannot read a 0700 directory of yours
 url=$(git remote get-url origin)
 bare_git() { env GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git -C "$dir" "$@"; }
-bare_git init -q && bare_git fetch -q --depth 1 "$url" pull/<number>/head && bare_git checkout -q FETCH_HEAD
-docker run --rm -v pr-gomod:/go/pkg/mod -v "$dir":/src:ro -w /src golang:<version> go mod download
+bare_git init -q && bare_git fetch -q --depth 1 "$url" <full SHA> && bare_git checkout -q FETCH_HEAD
+vol=$(docker volume create)            # one for each run, so that two runs do not share dependencies
+docker run --rm -v "$vol":/go/pkg/mod -v "$dir":/src:ro -w /src golang:<version> go mod download
 rc=0
 docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges \
   --read-only --tmpfs /tmp:exec --memory 5g --pids-limit 2000 \
   -e HTTP_PROXY= -e http_proxy= -e HTTPS_PROXY= -e https_proxy= \
   -e FTP_PROXY= -e ftp_proxy= -e ALL_PROXY= -e all_proxy= \
   -e HOME=/tmp -e GOTOOLCHAIN=local -e GOPROXY=off -e GOCACHE=/tmp/gocache \
-  -v pr-gomod:/go/pkg/mod:ro -v "$dir":/src:ro -w /src \
+  -v "$vol":/go/pkg/mod:ro -v "$dir":/src:ro -w /src \
   golang:<version> go test -race ./... || rc=$?
-rm -rf "${dir:?}"; docker volume rm pr-gomod
+rm -rf "${dir:?}"; docker volume rm "$vol"
 (exit "$rc")   # the status of the tests, not of the cleanup
 ```
 
