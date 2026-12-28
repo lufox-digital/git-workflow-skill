@@ -101,8 +101,9 @@ description, merge only when the gate is open, clean up); only the commands chan
    misread formats, before the parser was replaced in netresearch/retro-skill#263).
 4. **Update the PR title and description** to match the final state.
 5. **Merge only when fully green, all threads resolved AND your own review of the
-   current head is posted** — `--merge` or `--rebase`,
-   never `--squash` (preserve atomic history). **Never merge while a review is announced
+   current head is posted** — with a merge commit (`--merge`), after a rebase of the
+   branch. `--rebase` only where the repository allows no merge commit, `--squash`
+   never (preserve atomic history). **Never merge while a review is announced
    or in flight.** Once a reviewer is requested or has *started* — by you, a ruleset, or
    automation — its pendency blocks the merge until it resolves, regardless of what
    `mergeStateStatus` says (a `review_on_push:false` ruleset can report `CLEAN` off an

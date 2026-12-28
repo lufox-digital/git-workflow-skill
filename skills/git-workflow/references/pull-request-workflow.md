@@ -1672,7 +1672,7 @@ rather than reordering them.
 - One commit = one self-contained logical change
 - Each commit builds and passes tests independently
 - No "WIP", "fixup", or "oops" commits in final history — rebase them away before merge
-- Mixed changes get split (`git add -p`, `git commit --fixup`, `git rebase --autosquash`)
+- Mixed changes get split (`git add -p`, `git commit --fixup`, `git rebase --autosquash origin/main`)
 
 ### Preferred merge strategies (in order)
 
@@ -1682,7 +1682,7 @@ rather than reordering them.
 
 ### If you catch yourself typing `--squash`
 
-Stop. Re-read the task. Did the user say "squash"? If not, use `--merge` or `--rebase` (with the signed-commits caveat). The correction "no squash! atomic commits!" is a repeat interruption — prevent it by defaulting to merge-commit.
+Stop. Re-read the task. Did the user say "squash"? If not, use `--merge`, after a rebase of the branch onto its base. The correction "no squash! atomic commits!" is a repeat interruption — prevent it by defaulting to merge-commit.
 
 ## Reviewing a PR: Read the Standing Review State First
 
@@ -2383,10 +2383,12 @@ git commit -m "feat: complete feature implementation"
 #   * Previous main commit
 ```
 
-**Use when:**
-- Feature branch has messy history
-- WIP commits, fixups, "oops" commits
-- Want clean linear history
+**Not used here.** It replaces the reviewed commits and their signatures by one new
+commit. Clean the branch before the review and land it with a merge commit:
+`git rebase --autosquash origin/main` folds each commit marked `fixup!` or `squash!`.
+Name the base, because without one Git rebases onto the pushed copy of the branch and
+folds nothing. A commit without such a mark, for example "WIP", stays as it is. Use a
+squash merge only when the user asks for it.
 
 ### Rebase and Merge
 
@@ -2788,7 +2790,7 @@ gh pr review 123 --approve
 gh pr review 123 --request-changes --body "Please fix X"
 
 # Merge PR
-gh pr merge 123 --squash --delete-branch
+gh pr merge 123 --merge --delete-branch
 
 # Close without merging
 gh pr close 123
@@ -4624,9 +4626,9 @@ git push origin main
 
 | Scenario | Solution |
 |----------|----------|
-| Signed commits required + squash allowed | `gh pr merge --squash` (GitHub signs) |
-| Signed commits required + merge commit allowed | `gh pr merge --merge` (GitHub signs merge commit) |
+| Signed commits required + merge commit allowed | `gh pr merge --merge` (GitHub signs the merge commit, your commits keep their signatures) |
 | Signed commits required + rebase only | Local fast-forward merge (this solution) |
+| Signed commits required + squash only | Ask the owner to allow merge commits. A squash merge replaces your signed commits by one commit of GitHub |
 
 ### Automation Option
 
@@ -5217,16 +5219,13 @@ gh api graphql -f query='mutation { resolveReviewThread(input: {threadId: "PRRT_
 ```bash
 # Auto-detect merge strategy and queue.
 # Prefer atomic-history methods; NEVER auto-pick squash (see "Never squash
-# unless the user asks" above). Squash is selected only if it is the sole
-# method the repo allows — and then warn, because it rewrites history.
+# unless the user asks" above), also not where it is the only method.
 STRATEGY=$(gh api "repos/OWNER/REPO" --jq '
   if .allow_merge_commit then "--merge"
   elif .allow_rebase_merge then "--rebase"
-  elif .allow_squash_merge then "--squash"
   else "" end') || { echo "ERROR: could not query repo merge methods" >&2; exit 1; }
 # Fail fast rather than fall through to gh's default method (which may be squash).
-[ -z "$STRATEGY" ] && { echo "ERROR: no merge method enabled on this repo" >&2; exit 1; }
-[ "$STRATEGY" = "--squash" ] && echo "WARNING: only squash is enabled — this rewrites history and drops signatures" >&2
+[ -z "$STRATEGY" ] && { echo "ERROR: this repo allows only squash merges, ask the owner to allow merge commits" >&2; exit 1; }
 gh pr merge <NUMBER> --auto "$STRATEGY"
 
 # For repos with merge queue, queue it — but ONLY after passing the
