@@ -12,8 +12,7 @@
 #
 # Install once after clone: `pre-commit install --install-hooks`.
 # The local `ty` hook runs `uvx`, so install uv (https://docs.astral.sh/uv/) first.
-# Bypass (use sparingly): `git commit --no-verify`. If you need this often,
-# the hook is wrong — fix it; don't tolerate the bypass.
+# Do not skip a hook with `--no-verify`. If a hook is wrong, fix the hook.
 
 default_install_hook_types: [pre-commit]
 default_stages: [pre-commit]
