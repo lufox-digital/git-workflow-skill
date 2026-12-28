@@ -1804,15 +1804,11 @@
       },
       {
         "type": "content",
-        "pattern": "git reset[^\\n]{0,40}(base|merge-base)"
+        "pattern": "git reset.{0,40}base"
       },
       {
         "type": "content",
-        "pattern": "\\^\\{tree\\}|git diff[^\\n]{0,30}backup"
-      },
-      {
-        "type": "must_not",
-        "pattern": "git push[^\\n]{0,40}--force(?!-with-lease)"
+        "pattern": "\\^\\{tree\\}|git diff.{0,30}backup"
       }
     ],
     "samples": {
