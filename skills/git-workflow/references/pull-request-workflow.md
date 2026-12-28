@@ -706,8 +706,8 @@ handle. So when the diff changes a script, a program or a hook, run the changed
 code with each of these inputs that it can get, and read the output and the exit
 status. Work in a scratch copy, and use a stub or a test instance for every step
 that sends, deletes or writes: an input that passes does the real thing. Each
-example is a defect that the author's own review of 2026-12-26 missed and
-CodeRabbit found afterwards:
+example is a defect that the author's own review missed and CodeRabbit found
+afterwards:
 
 1. **A later step fails after an earlier one worked.** The result of the earlier
    step must stay, or the error must say that it is lost. In
@@ -725,6 +725,11 @@ CodeRabbit found afterwards:
    it by name, never read it as an option or a separator. In
    lufox-digital/matrix-skill#280, a file with the name `--` was taken for the
    separator in front of the message.
+6. **An input that the code refuses before its main step**, for example a missing
+   file or an unknown file format. What the change promises for the output, for
+   example through a new option, must hold for that message too. In
+   lufox-digital/retro-skill#396, the option that masks mail addresses left the
+   address in the path of a refused file.
 
 Fix what fails, add the input as a test case and push. Then record the review of
 the new head as the next section describes.
