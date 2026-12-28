@@ -1483,9 +1483,20 @@ round, and both found nothing. The nine rounds after them found six more
 defects or weak tests, four of them already present in the code of round 5.
 What found them was a rebase onto a moved base and a different question.
 
-So, except for the small diffs with green gates that the section before this one
-covers, the loop ends when all four of these questions had a clean round on the
-same commit. Put two of them into each brief, and two rounds are enough:
+How many clean rounds the change needs depends on who reads it:
+
+- **A text or a patch that goes to people outside your organisation in the user's
+  name:** two clean rounds with different questions on the same commit.
+- **Everything else:** the first round that finds nothing ends the loop. Two rounds
+  in a row that find only edge cases of configuration, timing or rate limits end it
+  too. Then report the severity found per round and the size of the change, and let
+  the user decide about another round.
+- **A small diff with green gates that stays inside your organisation:** the section
+  before this one.
+
+A later brief names the commit, what changed since the last round, and the limits
+that were accepted. Four questions belong to the loop. Where one clean round ends it,
+put all four into every brief; for two clean rounds, put two into each:
 
 - behaviour on real input, including expired, disabled and repeated states;
 - security: who can reach this, and what does a retry or a replay do;
@@ -1493,9 +1504,10 @@ same commit. Put two of them into each brief, and two rounds are enough:
 - texts: does every sentence in messages, docs and the commit message hold,
   also those about behaviour that existed before the change.
 
-Every later commit resets the count, a text fix included; a round on a small
-delta is short. A rebase keeps the count when `range-diff` shows every commit as
-`=` (see [After a rebase](#after-a-rebase-range-diff-is-what-says-the-review-still-holds))
+For the two clean rounds, every later commit resets the count, a text fix
+included; a round on a small delta is short. A rebase keeps the count when
+`range-diff` shows every commit as `=`
+(see [After a rebase](#after-a-rebase-range-diff-is-what-says-the-review-still-holds))
 and the commits that came in from the base touch nothing this change calls or
 describes and add no new user of what it alters.
 
