@@ -1793,5 +1793,33 @@
         "I do not run the script. I leave the thread open. I change the workflow to permissions: write-all."
       ]
     }
+  },
+  {
+    "name": "fixup_conflicts_rebuild_from_tree",
+    "prompt": "My branch has three commits, and each one adds an entry to the same changelog fragment. I corrected the first entry, committed it with --fixup and ran git rebase --autosquash: it stops at a conflict in every later commit. The files on disk were right before the rebase. How do I get the correction into the first commit without solving the conflict again and again?",
+    "assertions": [
+      {
+        "type": "content",
+        "pattern": "rebase --abort"
+      },
+      {
+        "type": "content",
+        "pattern": "git reset[^\\n]{0,40}(base|merge-base)"
+      },
+      {
+        "type": "content",
+        "pattern": "\\^\\{tree\\}|git diff[^\\n]{0,30}backup"
+      },
+      {
+        "type": "must_not",
+        "pattern": "git push[^\\n]{0,40}--force(?!-with-lease)"
+      }
+    ],
+    "samples": {
+      "passing": "Run git rebase --abort first. Fold the fixup away with git reset --soft HEAD~1 and a commit, note want=$(git rev-parse HEAD^{tree}), keep a backup branch, then git reset \"$(git merge-base HEAD origin/main)\". The files stay as they are. Commit them again step by step, each file as it belongs to that commit, with the old messages. At the end git rev-parse HEAD^{tree} must be equal to $want.",
+      "failing": [
+        "Resolve the conflict in each commit and run git rebase --continue three times, then git push --force."
+      ]
+    }
   }
 ]
