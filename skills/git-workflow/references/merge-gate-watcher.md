@@ -427,6 +427,41 @@ empty first, and name remote and branch, since the branch may have no upstream:
 git commit --amend --no-edit && git push --force-with-lease <remote> HEAD:refs/heads/<branch>
 ```
 
+## A loop around a fixed wait reads the exit code of the wait
+
+Use such a loop only for a state that no tool watches, for example a package
+that must appear in a registry. For a known time, such as the reset of a rate
+limit, wait once
+([watcher cost](#watcher-cost-graphql-and-rest-rate-limits-are-separate-budgets)).
+
+A harness that refuses a bare `sleep` accepts `timeout N tail -f /dev/null`.
+`timeout` ends it with exit code 124, and only 124 means that the time has
+passed. On any other code leave the loop: the wait did not happen, and the next
+pass starts at once.
+
+```bash
+for _ in $(seq 1 12); do
+  # read the state here, and exit 0 when it is reached
+  rc=0; timeout 240 tail -f /dev/null || rc=$?
+  [ "$rc" -eq 124 ] || { echo "the wait did not happen (exit $rc)"; exit 1; }
+done
+# read the state once more, and exit 0 when it is reached
+echo "state not reached"; exit 1
+```
+
+In the REPL of Claude Code, three more things hold:
+
+- In a JavaScript loop, add `.nothrow()` to each `$` call that waits, because `$`
+  throws on exit code 124 too. Then check `exitCode === 124`. A `$` call whose
+  start directory no longer exists fails at once. On 2026-12-24
+  a loop without this check ran 49,999 times without a pause for that reason.
+- Give the `$` call a timeout above its whole wait. After 600 seconds by default
+  the command moves to the background, and the script gets no result.
+- In a main session, the directory of a script's last shell command stays,
+  `.cwd(<dir>)` included, and every later script starts there. Name the directory
+  in the command instead (`git -C <dir>`, `go -C <dir>`), or end the script with
+  a `cd` to a directory that stays.
+
 ## Check the producer is switched on before arming the watcher
 
 A watch whose event can never be produced is indistinguishable from one whose
