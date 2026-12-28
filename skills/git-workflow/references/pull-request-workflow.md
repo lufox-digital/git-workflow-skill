@@ -792,6 +792,15 @@ state it claims to observe — the same reason the old "review-yourself"
 it only when the diff was actually reviewed, and say what was looked at in
 the review-note comment beside it.
 
+**Every own review has a `Security:` line**, also when a bot or another person
+reviewed the pull request and no attestation is needed. The review comment has
+one line that starts with `Security:` and says what the security check found, or
+why the change needs none, for example
+`Security: no attack surface, only text changes.` A change that
+handles input, access rights, files, URLs, credentials or data that leaves the
+system gets a security review of its own first, for example with the
+[security-audit skill](https://github.com/lufox-digital/security-audit-skill).
+
 ### After a rebase, `range-diff` is what says the review still holds
 
 The attestation dies with the next push, and a rebase is a push. Under
