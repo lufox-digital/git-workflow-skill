@@ -100,7 +100,8 @@ description, merge only when the gate is open, clean up); only the commands chan
    the last one (netresearch/retro-skill#262: five rounds, each finding new
    misread formats, before the parser was replaced in netresearch/retro-skill#263).
 4. **Update the PR title and description** to match the final state.
-5. **Merge only when fully green AND all threads resolved** — `--merge` or `--rebase`,
+5. **Merge only when fully green, all threads resolved AND your own review of the
+   current head is posted** — `--merge` or `--rebase`,
    never `--squash` (preserve atomic history). **Never merge while a review is announced
    or in flight.** Once a reviewer is requested or has *started* — by you, a ruleset, or
    automation — its pendency blocks the merge until it resolves, regardless of what

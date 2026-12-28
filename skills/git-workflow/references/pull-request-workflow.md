@@ -754,8 +754,9 @@ bot review is not.** Until 17 September 2026 the attestation counted only in the
 second case, which tied the whole self-review path to Copilot — a bot most
 repositories neither require nor have the quota for — and left a repository
 without the `copilot_code_review` ruleset unable to merge a reviewed pull
-request at all. What the policy demands is that somebody read the diff, and the
-author reading it is somebody.
+request at all. The gate demands that somebody read the diff, and the author
+reading it is somebody. The rule for you is stricter: you read the diff yourself
+in every case (see the end of this section).
 
 A host demand is a different thing. Under `reviewDecision` `REVIEW_REQUIRED`
 the branch rules want an approval, which no comment supplies, and under
@@ -792,12 +793,16 @@ state it claims to observe — the same reason the old "review-yourself"
 it only when the diff was actually reviewed, and say what was looked at in
 the review-note comment beside it.
 
-**Every own review has a `Security:` line**, also when a bot or another person
-reviewed the pull request and no attestation is needed. The review comment has
-one line that starts with `Security:` and says what the security check found, or
-why the change needs none, for example
-`Security: no attack surface, only text changes.` A change that
-handles input, access rights, files, URLs, credentials or data that leaves the
+**Every pull request that you merge gets your own review first**, also when a bot
+or another person reviewed it. Such a review can open the gate, and it does not
+replace yours: read the diff of the current head yourself, and post a review
+comment that names the head and what you looked at. An attestation is needed only
+when `NEXT` still asks for a review.
+
+**Every own review has a `Security:` line.** The review comment has one line that
+starts with `Security:` and says what the security check found, or why the change
+needs none, for example `Security: no attack surface, only text changes.` A
+change that handles input, access rights, files, URLs, credentials or data that leaves the
 system gets a security review of its own first, for example with the
 [security-audit skill](https://github.com/lufox-digital/security-audit-skill).
 
@@ -818,8 +823,8 @@ git range-diff origin/main..<old-head> origin/main..<new-head>
 Every commit printed with `=` is byte-identical in its patch; a `<`/`>` pair
 with a diff-of-diffs beneath it is a commit the rebase altered, and that one
 needs reading. A series that comes back all `=` means the rebase moved the base
-and nothing else, so the earlier review — yours, a bot's, a human's — still
-applies to the new head and can be cited as the basis for the attestation.
+and nothing else, so your own earlier review still applies to the new
+head and can be cited as the basis for the attestation.
 Naming the old and new sha in the review note is what makes that checkable
 afterwards.
 
