@@ -140,7 +140,7 @@ reaches it.
 you don't control.** The 72-column convention is for commit message bodies —
 which is exactly why a commit body must not be piped into a PR description
 unchanged; see *The rule breaks at the pipe* in `no-editorializing.md`. For
-**PR/MR & issue descriptions, release notes, review comments, and chat**, write
+**PR/MR & issue descriptions, release notes, review comments, e-mail bodies, and chat**, write
 one line per paragraph (and per list item) and let the renderer soft-wrap — a
 hard break mid-paragraph there does nothing for the output. For **committed
 Markdown files**, follow the repo's existing convention: many hard-wrap prose
@@ -396,6 +396,12 @@ only by the commits API check above.
 ## Commits That Name an AI Agent
 
 Some projects require a disclosure line for AI-assisted work, others want no agent in their history. Read the target repository's `AGENTS.md`, `CONTRIBUTING.md` and AI policy first; they decide.
+
+When they require a disclosure, use exactly the form that they give. When they say nothing, name no agent and no tool: no `Assisted-by`, `Co-Authored-By` or session line, and no "Generated with" footer. This holds for commits, pull request bodies, issues, comments, release notes, the changelog and lists of contributors. The pull request template can require a disclosure too, so read it as well.
+
+`Signed-off-by` is no disclosure. Git writes it from the configured identity (`git commit --signoff`), and an agent never types one. The one exception is the replacement of an agent's sign-off when the person orders it (*Signed Commits + DCO Sign-Off*). To copy the sign-off that a commit already has into its new message file is allowed. A human whose work is in a commit that names you as its author gets `Co-authored-by: Name <email>`, for example when you apply a patch from an issue.
+
+Write no emoji into a commit message, a tag message or a title, unless the repository does so by convention.
 
 For the owners in `PR_STATUS_NO_AGENT_ATTRIBUTION`, `pr-status.sh` prints an `attribution` line and `pr-merge.sh` a `WARNING` with each commit that names an agent: as author or committer, in a `Co-authored-by`, `Signed-off-by` or `Assisted-by` line, in a session trailer or `claude.ai` session link, or in a "Generated with" line. `pr-status.sh --json` lists them in `agent_attribution` (`null`: this owner is not checked). It is a warning and closes no gate. Renovate, Dependabot and other bots are not agents here.
 

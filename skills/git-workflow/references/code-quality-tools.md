@@ -144,6 +144,13 @@ actual=$(
 )
 ```
 
+The `unset` line has a second reason. CI exports its whole `CI_*` set into every
+job, so a test for a missing variable can pass on your machine and test nothing in
+CI. Remove the variable for that case (`unset NAME`, or `env -u NAME` in front of a
+program). Then replace `unset NAME` once with `export NAME=<the value that CI
+sets>`, for example `true` (or `env -u NAME` with `env NAME=true`), and check that the
+test fails. With another value the code can treat the variable as missing.
+
 Both were hit while writing a guard's regression suite: the first turned 16 passing cases into 16
 failures, the second produced a runner that printed its header and nothing else. Neither is caught
 by shellcheck — SC2163 fires on the deliberate `export "$assignment"`, which is the one line in the

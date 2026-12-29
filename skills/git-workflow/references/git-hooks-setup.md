@@ -124,6 +124,20 @@ hooks when the hook can't run reliably outside its container (e.g. a pre-commit
 that needs a Docker-only service) — provided CI runs the equivalent check.
 Forcing such a hook onto every checkout just turns it into a landmine.
 
+When you start in a repository, find out which hooks already fail on the base
+branch. Use a separate worktree, because the formatters among the hooks rewrite
+files that your change does not touch. Give it a path that does not exist: the removal
+runs only when this command made the worktree, and it deletes changes in it.
+
+```bash
+git fetch origin main:refs/remotes/origin/main
+git worktree add --detach /new/path/to/base origin/main && {
+  (cd /new/path/to/base && pre-commit run --all-files)   # the failures that exist already
+  git worktree remove --force /new/path/to/base          # --force: the formatters changed files there
+}
+pre-commit run --files <changed paths>             # in your own branch
+```
+
 ## Auditing Installed Hooks (`--git-path` cwd gotcha)
 
 To find where a checkout's hooks live, prefer the path git computes itself:
@@ -422,6 +436,15 @@ pre-commit run black isort --files <changed files>   # or: ruff format . && ruff
 Checking the config matters: a project can use `black`+`isort` where you assumed
 `ruff format`, and a habit built around only one of them still bounces on every
 commit in the other.
+
+`ruff format` also formats Python code blocks in Markdown files (measured with
+ruff 0.17.8). In a repository with documents, run `uvx ruff@latest format --check .`
+once at the start. When it reports a document, add it to `extend-exclude` instead
+of reformatting it.
+
+A rewrite by another program makes your copy of a file old. That program can be a
+formatter hook, a package manager or a scaffolding tool. Read the file again before
+your next edit.
 
 ### Slow hooks: one `git commit` per call, and check each one landed
 
