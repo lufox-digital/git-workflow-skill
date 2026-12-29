@@ -716,6 +716,50 @@ is_waiting() {
   esac
 }
 
+# drop_report: why the queue removed the entry, and which checks failed there.
+# The pull request shows neither: the queue runs its checks on a commit of its
+# own, and the gate answers "merge — clean" for an entry that has just failed.
+drop_report() {
+  local q reason at sha runs statuses failed bound=()
+  # As in outcome(): a read that hangs must not hold the caller past --max-wait.
+  if command -v timeout >/dev/null 2>&1; then bound=(timeout "$WAIT_READ_MAX"); fi
+  # shellcheck disable=SC2016  # GraphQL variables, not shell
+  q=$(${bound[@]+"${bound[@]}"} gh api graphql -f owner="$OWNER" -f name="$NAME" -F pr="$PR" -f query='
+  query($owner:String!,$name:String!,$pr:Int!){
+    repository(owner:$owner,name:$name){
+      pullRequest(number:$pr){
+        timelineItems(last:1, itemTypes:[REMOVED_FROM_MERGE_QUEUE_EVENT]){ nodes{
+          ... on RemovedFromMergeQueueEvent{ createdAt reason beforeCommit{ oid } } } }
+      }
+    }
+  }' 2>/dev/null) || q=""
+  IFS=$'\t' read -r reason at sha < <(jq -r '.data.repository.pullRequest.timelineItems.nodes[0] // empty
+    | [ .reason // "none given", .createdAt // "-", .beforeCommit.oid // "-" ] | @tsv' <<<"$q" 2>/dev/null)
+  if [[ -z "${reason:-}" ]]; then
+    echo "  reason: not readable; see references/merge-gate-watcher.md, \"A queued PR can silently leave the merge queue\""
+    return 0
+  fi
+  printf '  reason: %s (%s)\n' "$reason" "$at"
+  if [[ "$reason" = "merged" ]]; then
+    echo "  The queue merged it; GitHub can show it as open for some minutes. Read its state again before you do anything."
+    return 0
+  fi
+  [[ "$sha" != "-" ]] || return 0
+  # A required check reports as a check run or as a commit status.
+  if ! runs=$(${bound[@]+"${bound[@]}"} gh api "repos/$REPO/commits/$sha/check-runs?per_page=100" --paginate 2>/dev/null \
+      | jq -r '.check_runs[]? | select(.conclusion | IN("failure", "timed_out", "startup_failure"))
+          | "  failed in the queue: \(.name) — \(.details_url)"') \
+    || ! statuses=$(${bound[@]+"${bound[@]}"} gh api "repos/$REPO/commits/$sha/status?per_page=100" --paginate 2>/dev/null \
+      | jq -r '.statuses[]? | select(.state | IN("failure", "error"))
+          | "  failed in the queue: \(.context) — \(.target_url // "no link")"'); then
+    echo "  failed checks: not readable; see https://github.com/$REPO/commit/$sha/checks"
+    return 0
+  fi
+  failed="$runs${runs:+${statuses:+$'\n'}}$statuses"
+  [[ -n "$failed" ]] || return 0
+  printf '%s\n  Read the log of a failed check before you queue the pull request again, also when the check passed on the pull request.\n' "$failed"
+}
+
 # wait_in_queue <label>: stay until the queue entry has merged or left the
 # queue, then exit. Returning at "queued" left the wait to the caller, who
 # wrote a poll of their own instead of running the waiter pr-merge.sh names,
@@ -749,8 +793,10 @@ EOF
         # once the next read confirms it.
         out_seen=$((out_seen + 1))
         if [ "$out_seen" -ge 2 ]; then
-          printf 'pr-merge: %s#%s left the merge queue without merging (state=%s); next step:\n' \
+          printf 'pr-merge: %s#%s left the merge queue without merging (state=%s)\n' \
             "$REPO" "$PR" "$state" >&2
+          drop_report >&2
+          echo "The gate of the pull request:" >&2
           "$SCRIPT_DIR/pr-status.sh" -R "$REPO" "$PR" >&2
           exit 1
         fi
