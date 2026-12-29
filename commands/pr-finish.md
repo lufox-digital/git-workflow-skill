@@ -135,7 +135,7 @@ No version bumps and no edits to `CHANGELOG.md` in feature PRs. Where the repo h
 `changelog.d/`, the feature PR adds its fragment there, named and formatted as that
 directory's `README.md` specifies (for example `<branch-slug>.<section>.md`); the
 release bump collects the fragments. No bot attribution in commits or PR
-bodies. Preserve commit signing.
+bodies, unless the repository requires a disclosure. Preserve commit signing.
 
 If the user named a PR (`$ARGUMENTS`), operate on that one. If the user named a set
 ("all your opened PRs"), operate on every PR of that set, including a PR you open
