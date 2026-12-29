@@ -1676,6 +1676,24 @@ git rebase origin/main
 Fetch the base branch explicitly — `git fetch origin main:refs/remotes/origin/main`
 — or set the refspec once (see the bare-worktree setup above).
 
+The same trap is in every command that reads `origin/<branch>`: `worktree add`,
+`switch -c`, `rebase`, `reset --hard`, `diff`. Each one uses the state of the last
+fetch, so fetch first. After a rejected push, fetch and read
+`git log HEAD..origin/<branch>`. Never force a push before you looked:
+
+- **Only commits that your branch has in no version,** from somebody else or from
+  another clone or session of yours: rebase onto them, then push.
+- **Only old versions of your own rewritten commits:** push with
+  `--force-with-lease`.
+- **Both:** cherry-pick the new commits onto your branch, then push with
+  `--force-with-lease`. A rebase would bring your old commits back. Pick only from
+  `git log --reverse --no-merges HEAD..origin/<branch> ^origin/<base>`. When somebody merged the
+  base into the branch, rebase onto `origin/<base>` instead of picking that merge.
+
+After work inside `vendor/` or a
+submodule, run `git remote -v` before you push, because such a directory can be a
+repository of its own.
+
 After any merge, verify structural invariants on the **merged base** (e.g. that
 every cross-reference still resolves), not just on the branch — that is the only
 check that catches a regression introduced by the merge itself.
@@ -1697,6 +1715,37 @@ option. Treat each such finding as suspect: real, or an artifact of resolving
 against the wrong tree? CI runs each branch in isolation with its own install,
 so **CI is authoritative** — reproduce a doubtful finding by building deps inside
 the target worktree, or defer to CI, rather than "fixing" a phantom.
+
+### A worktree that another agent works in
+
+Do not measure in a worktree that a running agent holds, because the agent can
+change a file between two of your commands. Wait for its report, or measure in a
+worktree of your own: `git worktree add --detach <path> <sha>`.
+
+Do not remove a worktree that a running agent was given, also when the agent only
+reads there. Name the path in the brief of the agent, so that you can check this
+before a cleanup.
+
+### Worktrees that share one Cargo target directory
+
+When several worktrees use the same `CARGO_TARGET_DIR`, each build overwrites the
+artefacts and the `build.rs` output of the others. Cargo can then print `Fresh`
+for a binary that another worktree built. Give each worktree its own target
+directory. A touched file is no way around it, because Cargo then rebuilds only the
+target of that file. The output shows a `Compiling` line for this worktree, and the
+binary still links the library of the other one (measured with cargo 1.101.0).
+
+### A broken link between worktree and repository
+
+`git worktree repair` restores the link after a move of a directory. When a linked
+worktree moved, run it inside that worktree, or run
+`git worktree repair <new path>` elsewhere. When the main repository moved, run it
+there. When both moved together, name each worktree:
+`git -C <repo>/.bare worktree repair <new path>...`. The command prints nothing and
+exits 0 also when it repaired nothing, so check twice: `git -C <worktree> status` works, and
+`git worktree list` shows the new path without `prunable`. Do not delete the files and add
+them again: with one commit that
+deletes them and another one that adds them, `git blame` names you for every line.
 
 ### Corrupt Per-Worktree Index: `fatal: unable to read <sha>`
 
@@ -2394,6 +2443,10 @@ throwaway worktree:
 git worktree add /tmp/baseline <base-ref>
 ```
 
+`git checkout -- .` and `git restore .` do the same to the whole tree: every change
+that is not staged is gone, also the ones you want to keep. Before a revert, list
+what stays. Then name each path that goes back.
+
 ### Never chain `git push` behind a test run with `&&`
 
 ```bash
@@ -2637,6 +2690,8 @@ Plain `git rebase base` flattens/omits merge commits and skips patches whose pat
 ## Stage by name — never `git add -A`/`.` when legacy untracked files exist
 
 A tree can hold untracked files the user explicitly keeps untracked; `-A`/`.` sweeps them into the commit, and after a push the cleanup needs a second commit (the add+delete stays in history). The staging step after a change is always: named files, or a named directory you fully own.
+
+An automated step follows this rule in every tree, also in one without old untracked files. An earlier tool can leave a rewritten manifest or formatter changes behind. So a script or an agent adds only the paths that it meant to change, and runs `git status --porcelain` before each commit. The files that the step writes for itself, such as a commit message, a patch or the output of a probe, stay outside the worktree.
 
 ## Exclude a local-only working note in `.git/info/exclude`, not `.gitignore`
 

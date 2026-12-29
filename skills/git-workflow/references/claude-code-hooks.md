@@ -15,6 +15,10 @@ For git-side hooks (pre-commit, pre-push), see `references/git-hooks-setup.md` i
 | Team, committed to repo | `.claude/settings.json` | Enforce team rules for this project |
 | Personal, one project | `.claude/settings.local.json` | Overrides for this project only |
 
+Before you say where a setting stands, read all three files, and also
+`~/.claude/settings.local.json` when it exists. An approval or the `outputStyle`
+often stands in the project-local file.
+
 Merge carefully — read the existing `hooks:` block, add to arrays, never replace wholesale.
 
 ## Recipe 1: Block `gh pr merge` When Review Threads Are Open
