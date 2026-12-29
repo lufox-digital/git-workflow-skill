@@ -92,6 +92,11 @@ fi
 if [ "\$1 \$2" = "pr list" ]; then
   exit 0
 fi
+# A REST read: the check runs of the queue commit, from $STUB_DIR/checks.json.
+if [ "\$1" = "api" ] && [ "\$2" != "graphql" ]; then
+  [ -f "$STUB_DIR/checks.json" ] || exit 1
+  cat "$STUB_DIR/checks.json"; exit 0
+fi
 # A slow API: "<from> <secs>" in $STUB_DIR/slow makes every GraphQL read from
 # call <from> on take <secs> seconds.
 if [ -f "$STUB_DIR/slow" ]; then
@@ -126,7 +131,7 @@ make_pr() {
 JSON
 }
 
-reset() { rm -f "$STUB_DIR"/graphql*.json "$STUB_DIR/status.log"; }
+reset() { rm -f "$STUB_DIR"/graphql*.json "$STUB_DIR/status.log" "$STUB_DIR/checks.json"; }
 
 run() { PATH="$STUB_DIR:$PATH" bash "$SCRIPT" -R o/r 559 2>"$STUB_DIR/err"; }
 graphql_calls() { grep -c '^api graphql$' "$STUB_DIR/calls.log"; }
@@ -267,11 +272,64 @@ make_pr graphql.json OPEN false -
 out=$(runw); rc=$?
 err=$(cat "$STUB_DIR/err")
 check "exit code" "1" "$rc"
-check "drop confirmed on a second read" "3" "$(graphql_calls)"
+check "drop confirmed on a second read, then one read of the reason" "4" "$(graphql_calls)"
 check "gate read once" "1" "$(status_calls)"
 says     "names the drop" "left the merge queue without merging (state=OPEN)" "$err"
+says     "says that the reason is unknown" "reason: not readable" "$err"
 says     "passes the gate on" "NEXT: stub" "$err"
 says_not "does not claim merged" "merged (" "$out"
+
+# The pull request itself shows nothing of a failed queue run: the gate answers
+# "merge — clean". The event and the check runs are those of
+# lufox-digital/simple-ldap-go#345 on 2026-12-29.
+echo "case 12b: --wait, dropped because of a failed check — names reason, check and log"
+make_status true; make_gh; reset
+make_pr graphql.1.json OPEN true -
+make_pr graphql.json OPEN false -
+cat > "$STUB_DIR/graphql.4.json" <<'JSON'
+{"data":{"repository":{"pullRequest":{"timelineItems":{"nodes":[{"createdAt":"2026-12-29T02:26:21Z","reason":"failed_checks","beforeCommit":{"oid":"a903635f0469db16a0630f3be2dda3ae9b10aa84"}}]}}}}}
+JSON
+cat > "$STUB_DIR/checks.json" <<'JSON'
+{"total_count":3,"check_runs":[
+{"name":"go-check / Unit Tests","conclusion":"success","details_url":"https://github.com/o/r/actions/runs/1/job/1"},
+{"name":"go-check / Integration Tests","conclusion":"failure","details_url":"https://github.com/o/r/actions/runs/1/job/2"},
+{"name":"go-check / Benchmarks","conclusion":null,"details_url":"https://github.com/o/r/actions/runs/1/job/3"}]}
+JSON
+out=$(runw); rc=$?
+err=$(cat "$STUB_DIR/err")
+check "exit code" "1" "$rc"
+says     "names the reason" "reason: failed_checks (2026-12-29T02:26:21Z)" "$err"
+says     "names the failed check and its log" "failed in the queue: go-check / Integration Tests — https://github.com/o/r/actions/runs/1/job/2" "$err"
+says     "asks to read it first" "Read the log of a failed check before you queue the pull request again" "$err"
+says_not "no check that passed" "Unit Tests" "$err"
+says_not "no check without a result" "Benchmarks" "$err"
+says     "still passes the gate on" "NEXT: stub" "$err"
+
+echo "case 12c: --wait, dropped by the timeout of the queue — no check has failed"
+make_status true; make_gh; reset
+make_pr graphql.1.json OPEN true -
+make_pr graphql.json OPEN false -
+cat > "$STUB_DIR/graphql.4.json" <<'JSON'
+{"data":{"repository":{"pullRequest":{"timelineItems":{"nodes":[{"createdAt":"2026-12-29T02:26:21Z","reason":"checks_timed_out","beforeCommit":{"oid":"a903635f0469db16a0630f3be2dda3ae9b10aa84"}}]}}}}}
+JSON
+echo '{"total_count":0,"check_runs":[]}' > "$STUB_DIR/checks.json"
+out=$(runw); err=$(cat "$STUB_DIR/err")
+says     "names the reason" "reason: checks_timed_out" "$err"
+says_not "names no failed check" "failed in the queue" "$err"
+rm "$STUB_DIR/checks.json"
+out=$(make_gh; runw); err=$(cat "$STUB_DIR/err")
+says     "an unreadable list is no empty one" "failed checks: not readable; see https://github.com/o/r/commit/a903635f0469db16a0630f3be2dda3ae9b10aa84/checks" "$err"
+
+echo "case 12d: --wait, the queue merged it and GitHub still shows it as open"
+make_status true; make_gh; reset
+make_pr graphql.1.json OPEN true -
+make_pr graphql.json OPEN false -
+cat > "$STUB_DIR/graphql.4.json" <<'JSON'
+{"data":{"repository":{"pullRequest":{"timelineItems":{"nodes":[{"createdAt":"2026-12-29T02:46:34Z","reason":"merged","beforeCommit":{"oid":"b97b14915eba9c4695b45874fcc4233b07eccbb6"}}]}}}}}
+JSON
+out=$(runw); rc=$?; err=$(cat "$STUB_DIR/err")
+check "exit code" "1" "$rc"
+says     "says that it is merged" "The queue merged it; GitHub can show it as open for some minutes" "$err"
 
 # The defect the first version had: pr-status.sh --watch returns on
 # address-comments, rebase or fix-ci while the entry is still queued. A wait
