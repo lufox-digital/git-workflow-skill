@@ -126,13 +126,15 @@ Forcing such a hook onto every checkout just turns it into a landmine.
 
 When you start in a repository, find out which hooks already fail on the base
 branch. Use a separate worktree, because the formatters among the hooks rewrite
-files that your change does not touch:
+files that your change does not touch. Give it a path that does not exist: the removal
+runs only when this command made the worktree, and it deletes changes in it.
 
 ```bash
 git fetch origin main:refs/remotes/origin/main
-git worktree add --detach /path/to/base origin/main
-(cd /path/to/base && pre-commit run --all-files)   # the failures that exist already
-git worktree remove --force /path/to/base          # --force: the formatters changed files there
+git worktree add --detach /new/path/to/base origin/main && {
+  (cd /new/path/to/base && pre-commit run --all-files)   # the failures that exist already
+  git worktree remove --force /new/path/to/base          # --force: the formatters changed files there
+}
 pre-commit run --files <changed paths>             # in your own branch
 ```
 

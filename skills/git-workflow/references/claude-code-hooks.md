@@ -17,7 +17,8 @@ For git-side hooks (pre-commit, pre-push), see `references/git-hooks-setup.md` i
 
 Before you say where a setting stands, read all three files, and also
 `~/.claude/settings.local.json` when it exists. An approval or the `outputStyle`
-often stands in the project-local file.
+often stands in the project-local file. In a linked worktree, that file is the one of
+the main checkout, while `.claude/settings.json` comes from the worktree.
 
 Merge carefully — read the existing `hooks:` block, add to arrays, never replace wholesale.
 

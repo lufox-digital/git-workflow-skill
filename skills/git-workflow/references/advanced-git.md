@@ -1685,10 +1685,14 @@ fetch, so fetch first. After a rejected push, fetch and read
   another clone or session of yours: rebase onto them, then push.
 - **Only old versions of your own rewritten commits:** push with
   `--force-with-lease`.
-- **Both:** cherry-pick the new commits onto your branch, then push with
-  `--force-with-lease`. A rebase would bring your old commits back. Pick only from
-  `git log --reverse --no-merges HEAD..origin/<branch> ^origin/<base>`. When somebody merged the
-  base into the branch, rebase onto `origin/<base>` instead of picking that merge.
+- **Both:** rebase your branch onto `origin/<base>` first. Then cherry-pick the new
+  commits onto it and push with `--force-with-lease`. A rebase onto `origin/<branch>`
+  would bring your old commits back. Pick only from
+  `git log --reverse --no-merges HEAD..origin/<branch> ^origin/<base>`. Without the
+  first rebase, this list hides a commit that is on the base and not in your branch.
+  Do not pick a merge of the base. It can hold a solution of a conflict that stands in
+  no other commit: read it with `git show --remerge-diff <merge>` (Git 2.35 or later)
+  and make the same change on your branch.
 
 After work inside `vendor/` or a
 submodule, run `git remote -v` before you push, because such a directory can be a
@@ -1741,7 +1745,8 @@ binary still links the library of the other one (measured with cargo 1.101.0).
 worktree moved, run it inside that worktree, or run
 `git worktree repair <new path>` elsewhere. When the main repository moved, run it
 there. When both moved together, name each worktree:
-`git -C <repo>/.bare worktree repair <new path>...`. The command prints nothing and
+`git -C <repo> worktree repair <new path>...`, in a bare layout with
+`<repo>/.bare` as the repository. The command prints nothing and
 exits 0 also when it repaired nothing, so check twice: `git -C <worktree> status` works, and
 `git worktree list` shows the new path without `prunable`. Do not delete the files and add
 them again: with one commit that
