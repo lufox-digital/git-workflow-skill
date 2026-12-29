@@ -197,15 +197,15 @@ against the repo root, before inspecting it.
   process is still alive (`pgrep -fl 'git|captainhook'`); only then remove
   the stale lock and retry — deleting it under a live process corrupts the
   index.
-- **Controlled bypass** (the only sanctioned exception to "never skip hooks"):
-  first run the hook's checks *manually via equivalent commands* (linters and
-  static analysis on the changed files, the test suite inside its docker
-  environment), then bypass the broken hook explicitly and disclose it:
-  `git -c core.hooksPath="$(mktemp -d)" commit -s ...` (an empty hooks
-  directory disables all hook types for that one command and — unlike
-  `/dev/null` — is portable to Windows) and `git push --no-verify`. Never
-  make the bypass the default; fix the hook environment or commit from the
-  primary checkout when possible.
+- **Fix A**: install the dependencies in this worktree (`composer install`,
+  `npm ci`), so that the hook finds its binary.
+- **Fix B**: let the hook start the suite where the service is reachable, for
+  example with `docker compose run --rm <service> <test command>`. That is a change
+  of the hook, so it gets its own commit.
+- **No bypass**: a hook that cannot run is repaired, not skipped. `--no-verify` and
+  an empty `core.hooksPath` are no way out, also not for one command. When you
+  cannot repair the hook, commit from a worktree in which it runs, or stop and
+  tell the user which check is blocked and why.
 - **Symptom C**: a hook wrapper that runs CaptainHook (or any checker) inside a
   docker compose service fails in a secondary worktree, while the same commit
   passes in a plain clone. A fallback in the wrapper (e.g. "`composer install`
@@ -231,21 +231,19 @@ against the repo root, before inspecting it.
   image — must be ≥ 2.48. Or commit from a
   checkout whose `.git` is a directory (a plain clone; a bare layout has none,
   so use the mount).
-- **If you must commit from this worktree anyway**: undo the wrapper's rewrite
-  first. A lock change you are committing is staged, so restore from the
+- **Before the next commit**: undo the wrapper's rewrite. A lock change you are committing is staged, so restore from the
   **index**, not from the branch: `git restore -- composer.lock`
   (`git diff -- composer.lock` shows what this discards;
   `git diff --cached -- composer.lock` shows the staged change it keeps).
   Unstaged lock edits cannot be separated from the rewrite — regenerate them
   (re-run the intended `composer require` / `update <pkg>`) where the container
-  works. Then run the hook's checks yourself inside the container and use the
-  controlled bypass above, and say so in the MR/PR.
+  works. Then apply Fix C and commit with the hook.
 
 ### Distinguish "the hook is broken" from "the check failed"
 
-The bypass above is for a hook that cannot *run*. A hook that ran fine and
-reported a genuine failure is a different situation with the same exit code, and
-conflating them turns the sanctioned bypass into a habit.
+A hook that cannot *run* is repaired as described above. A hook that ran fine and
+reported a genuine failure is a different situation with the same exit code: there
+the change is wrong, and the change is repaired.
 
 Third case, easy to misread as either: the hook ran, the check ran, and the
 check failed for a reason that lives in the **environment**, not the change.
@@ -265,9 +263,9 @@ environment is complete — usually the project's own compose service:
 docker compose run --rm app-e2e php -d memory_limit=1G bin/phpunit --testsuite unit --no-coverage
 ```
 
-Only after that passes does the shim bypass apply, and say in the commit or the
-PR which gate ran where. Reaching for `--no-verify` on this class hides a
-result you could have had.
+Then let the hook start the same command there (Fix B above), and say in the
+commit or the PR which gate ran where. Reaching for `--no-verify` on this class
+hides a result you could have had.
 
 Watch for a cold-start race when you script this: a suite started immediately
 after `docker compose up -d` can fail one or two DB-dependent tests while the
@@ -309,30 +307,33 @@ the same test had been copied from two other repositories).
 
 ### Fresh worktree: missing deps and stale `hooksPath`
 
-A freshly-created worktree often breaks pre-commit/pre-push hooks — and can even
-abort the worktree creation itself:
+A freshly-created worktree often breaks pre-commit/pre-push hooks:
 
 - It has no `vendor/`/`node_modules`, so a hook binary (`vendor/bin/grumphp`,
   `captainhook`, a husky script) is missing.
-- A stale or broken `core.hooksPath` points at a nonexistent binary in **another**
-  worktree.
+- A stale `core.hooksPath` points into **another** worktree that no longer exists,
+  or at a hook whose binary is gone.
 
-Either failure aborts worktree-add, commits, and pushes. Bypass cleanly and
-**scoped** — don't disable hooks globally:
+The failures look different. If a hook exists and its binary is missing, most hooks
+fail and stop the commit or the push. A hook that CaptainHook 5.29.3 or later wrote,
+and a lefthook hook without `assert_lefthook_installed: true`, only print a message
+and exit 0, so the commit passes unchecked. If the directory that
+`core.hooksPath` names is missing, Git runs no hook and says nothing, so the commit
+passes unchecked. `git worktree add` returns an error only when the failing hook is
+`post-checkout`; the worktree is complete then. Repair the cause before the first
+commit, do not skip the hook:
 
 ```bash
-git -c core.hooksPath=/dev/null commit -s ...   # scoped to this one command
-git push --no-verify
+composer install                          # or: npm ci — the hook finds its binary
+git config --show-origin core.hooksPath   # does it point into another worktree?
+git config --unset core.hooksPath         # only then; install the hooks again afterwards
 ```
 
-(`core.hooksPath="$(mktemp -d)"` is the Windows-portable equivalent — see the
-controlled-bypass note above.) CI is authoritative for these repos (see "Hooks
-Are Fast Feedback — CI Is the Gate"), so a scoped bypass here is safe. Also: in a
-fresh worktree, `Read` a file before `Write`/`Edit` — there is no cached state
+Also: in a fresh worktree, `Read` a file before `Write`/`Edit` — there is no cached state
 for a path the tooling has not seen yet.
 
-**Lasting fix for CaptainHook.** The bypass above covers a command you type; it
-does not reach a tool that runs `git worktree add` itself. Shell hooks written by
+**Lasting fix for CaptainHook.** The repair above covers one worktree; it does
+not reach a tool that runs `git worktree add` itself. Shell hooks written by
 CaptainHook 5.29.2 or earlier exit 127 in a fresh worktree, because the relative
 path to `captainhook` does not exist there yet. A failing `post-checkout` makes
 `git worktree add` return that code although the worktree is complete. Plain
@@ -436,15 +437,24 @@ invocation, and after each, compare `HEAD` with what you expected instead of
 reading the commit's own output (see "Prove the commit landed before reporting
 it" in `commit-conventions.md`).
 
-### `--no-verify` only after confirming CI parity
+### A formatter that wants to rewrite the whole file
 
-A local hook the CI pipeline does **not** run is not a real merge gate (see
-"Hooks Are Fast Feedback — CI Is the Gate"). If such a hook (say a repo-only
-`black`, `isort`, or `shellcheck`) reports the tree dirty and running its
-formatter would rewrite **hundreds of unrelated lines**, bypassing it with
-`--no-verify` is defensible — but only *after* you have read the CI workflow and
-confirmed it does not enforce that check. Concretely: verify the pipeline's
-`flake8` uses a narrow `--select`, that there is no `shellcheck`/`black` job,
-etc. A hook enforced only locally is already silently unenforced — don't let it
-dictate a massive diff that has nothing to do with your change. If CI *does* run
-the check, it is a real gate: fix the finding instead of bypassing it.
+A hook such as `black`, `prettier` or `ruff format` works on whole files. If a
+file already fails it on the base branch, your commit of three lines turns into a
+rewrite of hundreds. Check it before you write code into that file, from inside
+the repository, so that the formatter finds its configuration:
+
+```bash
+git show origin/main:<file> | npx prettier --check --stdin-filepath <file>
+git show origin/main:<file> | uvx ruff format --check --stdin-filename <file> -
+```
+
+When the base version already fails:
+
+- Put the new code into a **new file**. The hook then checks only your code.
+- If the change has to be inside the old file, format that file first, in its own
+  commit or pull request without any other change. Your change follows on top.
+
+Do not skip the hook with `--no-verify`, also not when CI does not run the same
+check. A check that runs only locally is a gap: tell the owner of the repository, or
+add it to CI.

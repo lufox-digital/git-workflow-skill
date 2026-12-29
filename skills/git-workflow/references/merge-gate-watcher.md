@@ -9,16 +9,18 @@ Canonical polling loop to drive a PR to merge once review threads are handled. H
 
 `scripts/pr-sweep.sh LISTFILE` (one `owner/repo N [SHA]` per line, SHA being the reviewed commit, 40 lowercase hex characters) is the shipped driver. Each pass reads every open PR with `pr-status.sh --json`, runs `pr-merge.sh` on `merge` (not in a pass less than 120 seconds after a draft was marked ready, while CodeRabbit still owes the head a result), keeps waiting on `wait`, `await-review`, `await-checks` and `await-capacity`, keeps waiting on `request-review` only when the line names a SHA and `checks_settled` is false (a workflow can still approve once the checks pass), and on every other `.next.action` — any other `request-review`, `rebase`, a closed PR, a value added in a later version — writes the PR and its full NEXT to the attention file, finishes the pass and exits 3. A gate read that fails on two consecutive passes, or `rules-unavailable` twice, stops it the same way. It logs one line per state change, exits 0 with `ALL MERGED`, and 4 on its overall timeout with each open PR's last state. It never passes `--self-reviewed`. It merges each PR at one head only: the SHA of its line, or without one the head of the first successful read. Any other head stops the sweep with both commits, because nobody reviewed that diff while an approving workflow can still open the gate for it. Name the commit you reviewed on every line; only then does the sweep know that the head it finds is the reviewed one. After such a stop review the new head, put its SHA into the list and start the sweep again; `pr-merge.sh --match-head SHA` is the same binding for one merge. It exists because hand-written sweeps sent unknown actions to "wait": two of them sat four hours on `NEXT: request-review` without a line of output.
 
-Without it: one `pr-status.sh --watch` per PR, all in parallel in one background command — each instance returns at *its* first actionable event, so a slow PR never delays acting on a fast one:
+Without it: one `pr-status.sh --watch` per PR, all in parallel in one Monitor call — each instance returns at *its* first actionable event, so a slow PR never delays acting on a fast one:
 
 ```bash
-d=$(mktemp -d)   # fresh dir: no interleaved writes, no stale files from a prior run
 for p in "owner/repo-a 11" "owner/repo-b 22"; do
   ( set -- $p
-    pr-status.sh -R "$1" "$2" --watch | grep '^NEXT:' | tail -1 | sed "s|^|$1#$2 |" > "$d/${1//\//_}-$2" ) &
+    line=$(pr-status.sh -R "$1" "$2" --watch | grep '^NEXT:' | tail -1)
+    printf '%s\n' "$1#$2 ${line:-no NEXT line: read this PR by hand}" ) &   # printed at once, one write per PR
 done
-wait; cat "$d"/*
+wait   # keeps the command alive, no line waits for it
 ```
+
+Start the loop where each printed line reaches you at once, in Claude Code with the Monitor tool. Set its `timeout_ms` to 1800000: the default is 5 minutes and the maximum 30. When it expires, start it again for each PR without a line. A plain background command reports only when it ends, so the slowest PR delays all the others again.
 
 Then act per line: `NEXT: merge` → `pr-merge.sh` in a **new** invocation (merge-gate hooks evaluate at call time — never chain the wait and the merge in one command; `pr-merge.sh --wait` is not such a chain, because it reads the gate itself before it merges); `resolve-threads` / `address-comments` → handle that PR individually while the rest keep going. Do not write a bespoke driver that re-reads PR state in a loop and dispatches on it — use `pr-sweep.sh` above; a hand-written one re-implements `pr-status.sh` badly, waits for the one outcome it was told about, and sleeps through the rest (verified 2026-08-03: a 7-repo release sweep completed on this pattern with zero hand-rolled polling). The failure is silent, which is why it costs time: on 2026-10-07 a bespoke driver over 27 PRs acted only on `merge` and on red checks, and netresearch/t3x-nr-passkeys-fe#92 sat at `NEXT: rebase — branch is behind main` for about 35 minutes after its last check turned green (18:39 to 19:14 UTC) without a single log line, until the PR was read by hand. The parallel `--watch` loop above returns on that action like on any other.
 
@@ -341,10 +343,16 @@ the cause on stderr) cover every terminal state, so silence still means
 one of these prefixes or be added here — a state the filter drops is a state
 nobody sees.
 
-Prefer the Monitor tool over a backgrounded shell for these long waits. Two
-backgrounded `pr-status.sh --watch` processes in one session were stopped by the
-harness with "the system is running low on memory" while CI queued for hours; the
-same watch under Monitor ran to its event. A watch that was killed reports
+Choose the instrument by the number of events. For **one** event, such as "this PR
+can be merged", use one background command that exits at the event: a local session
+sets no time limit for it, an unattended one stops it after 30 minutes (10 minutes
+in a `claude -p` run with a text prompt), or after the `timeout` that you pass, up
+to 2 hours
+([Claude Code](https://code.claude.com/docs/en/tools-reference#time-limit-for-background-commands)).
+For **repeated** events use the Monitor tool. It ends after 30 minutes at the
+latest and has to be armed again: in one session 49 of 58 monitors expired before
+their event. The harness can stop a background command when "the system is running
+low on memory" (3 of 127 in the same session). A watch that was stopped reports
 nothing, so after such a stop, read the gate once directly
 (`pr-status.sh -R OWNER/REPO "$PR"`) before arming the next one.
 

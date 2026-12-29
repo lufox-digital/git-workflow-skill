@@ -2865,7 +2865,7 @@ git status --porcelain                 # expect exactly the paths you meant
 cp path/to/File.php /tmp/File.documented
 git show "HEAD:$OLD_PATH" > path/to/File.php
 diff <(git show "HEAD:$OLD_PATH") path/to/File.php && echo IDENTICAL
-git add path/to/File.php "$OLD_PATH" && git commit -S --signoff -F revert-msg.txt
+git add path/to/File.php "$OLD_PATH" && git commit -S --signoff -F /abs/path/revert-msg.txt
 cp /tmp/File.documented path/to/File.php    # commit two carries the edit
 ```
 
