@@ -92,10 +92,16 @@ fi
 if [ "\$1 \$2" = "pr list" ]; then
   exit 0
 fi
-# A REST read: the check runs of the queue commit, from $STUB_DIR/checks.json.
+# The REST reads of the queue commit: check runs from $STUB_DIR/checks.json, commit
+# statuses from $STUB_DIR/commit-status.json.
 if [ "\$1" = "api" ] && [ "\$2" != "graphql" ]; then
-  [ -f "$STUB_DIR/checks.json" ] || exit 1
-  cat "$STUB_DIR/checks.json"; exit 0
+  case "\$2" in
+    */status\?*) f="$STUB_DIR/commit-status.json" ;;
+    *) f="$STUB_DIR/checks.json" ;;
+  esac
+  [ -f "$STUB_DIR/hang" ] && /bin/sleep 30 >/dev/null
+  [ -f "\$f" ] || exit 1
+  cat "\$f"; exit 0
 fi
 # A slow API: "<from> <secs>" in $STUB_DIR/slow makes every GraphQL read from
 # call <from> on take <secs> seconds.
@@ -131,7 +137,7 @@ make_pr() {
 JSON
 }
 
-reset() { rm -f "$STUB_DIR"/graphql*.json "$STUB_DIR/status.log" "$STUB_DIR/checks.json"; }
+reset() { rm -f "$STUB_DIR"/graphql*.json "$STUB_DIR"/{status.log,checks.json,commit-status.json,hang}; }
 
 run() { PATH="$STUB_DIR:$PATH" bash "$SCRIPT" -R o/r 559 2>"$STUB_DIR/err"; }
 graphql_calls() { grep -c '^api graphql$' "$STUB_DIR/calls.log"; }
@@ -295,11 +301,18 @@ cat > "$STUB_DIR/checks.json" <<'JSON'
 {"name":"go-check / Integration Tests","conclusion":"failure","details_url":"https://github.com/o/r/actions/runs/1/job/2"},
 {"name":"go-check / Benchmarks","conclusion":null,"details_url":"https://github.com/o/r/actions/runs/1/job/3"}]}
 JSON
+cat > "$STUB_DIR/commit-status.json" <<'JSON'
+{"state":"failure","statuses":[
+{"context":"license","state":"success","target_url":"https://example.org/1"},
+{"context":"external-scan","state":"error","target_url":"https://example.org/2"}]}
+JSON
 out=$(runw); rc=$?
 err=$(cat "$STUB_DIR/err")
 check "exit code" "1" "$rc"
 says     "names the reason" "reason: failed_checks (2026-12-29T02:26:21Z)" "$err"
 says     "names the failed check and its log" "failed in the queue: go-check / Integration Tests — https://github.com/o/r/actions/runs/1/job/2" "$err"
+says     "names the failed commit status" "failed in the queue: external-scan — https://example.org/2" "$err"
+says_not "no status that passed" "license" "$err"
 says     "asks to read it first" "Read the log of a failed check before you queue the pull request again" "$err"
 says_not "no check that passed" "Unit Tests" "$err"
 says_not "no check without a result" "Benchmarks" "$err"
@@ -313,12 +326,24 @@ cat > "$STUB_DIR/graphql.4.json" <<'JSON'
 {"data":{"repository":{"pullRequest":{"timelineItems":{"nodes":[{"createdAt":"2026-12-29T02:26:21Z","reason":"checks_timed_out","beforeCommit":{"oid":"a903635f0469db16a0630f3be2dda3ae9b10aa84"}}]}}}}}
 JSON
 echo '{"total_count":0,"check_runs":[]}' > "$STUB_DIR/checks.json"
+echo '{"state":"pending","statuses":[]}' > "$STUB_DIR/commit-status.json"
 out=$(runw); err=$(cat "$STUB_DIR/err")
 says     "names the reason" "reason: checks_timed_out" "$err"
 says_not "names no failed check" "failed in the queue" "$err"
+rm "$STUB_DIR/commit-status.json"
+out=$(make_gh; runw); err=$(cat "$STUB_DIR/err")
+says     "unreadable statuses are no empty list" "failed checks: not readable" "$err"
 rm "$STUB_DIR/checks.json"
 out=$(make_gh; runw); err=$(cat "$STUB_DIR/err")
 says     "an unreadable list is no empty one" "failed checks: not readable; see https://github.com/o/r/commit/a903635f0469db16a0630f3be2dda3ae9b10aa84/checks" "$err"
+
+touch "$STUB_DIR/hang"; make_gh
+sed -i.bak 's/^WAIT_READ_MAX=.*/WAIT_READ_MAX=1/' "$SCRIPT"
+began=$SECONDS
+out=$(runw); err=$(cat "$STUB_DIR/err")
+mv "$SCRIPT.bak" "$SCRIPT"
+check "a read that hangs ends in time" "yes" "$([ $((SECONDS - began)) -lt 15 ] && echo yes || echo "no, $((SECONDS - began)) s")"
+says  "and counts as unreadable" "failed checks: not readable" "$err"
 
 echo "case 12d: --wait, the queue merged it and GitHub still shows it as open"
 make_status true; make_gh; reset
