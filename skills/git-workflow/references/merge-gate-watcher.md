@@ -403,6 +403,11 @@ indistinguishable from a flapping gate. Stop the old one when you rewrite the
 branch (`TaskStop`, or whatever ends the producer), and name the head in the
 watcher's description so a stale event is recognisable as stale.
 
+The same holds for a patch set in Gerrit and for a deployment: bind the wait to the
+patch-set number or to the id of the deployment. Before you quote a result, read for
+which version the watcher fired. A wait that only ran out of time saw nothing, so
+report it as "no result".
+
 ### The push landed, the pull request did not move
 
 The reverse case: the branch moved and the pull request did not. GitHub
