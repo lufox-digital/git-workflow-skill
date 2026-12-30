@@ -154,6 +154,66 @@ class BlanketGitAdd(unittest.TestCase):
             "deny", decision(self._run("DESTRUCTIVE_GIT_GATE_OFF=1 git add -A"))
         )
 
+    def test_a_dry_run_stages_nothing_and_passes(self) -> None:
+        Path(self.repo, "stray.txt").write_text("junk\n")
+        for command in (
+            "git add -A --dry-run",
+            "git add -n .",
+            "git add -vn .",
+            "git add -A --no-dry-run -n",
+            "git add ':(top)' -n",
+            "git add -A --dry-run 2>/dev/null",
+            "git add -A --dry-run 2>&1 | head",
+            "git add -A -n # lists the files (all of them)",
+            f"(cd {self.repo} && git add -A --dry-run)",
+            "(git add -A -vn)",
+        ):
+            with self.subTest(command=command):
+                self.assertEqual("", self._run(command))
+
+    def test_what_only_looks_like_a_dry_run_is_denied(self) -> None:
+        Path(self.repo, "stray.txt").write_text("junk\n")
+        for command in (
+            # -N (intent to add) puts every untracked path into the index.
+            "git add -N .",
+            "git add --intent-to-add .",
+            # An "n" in another long option or in a file name is no -n.
+            "git add -A --renormalize",
+            "git add . bin",
+            # The last of the options that contradict each other decides.
+            "git add -A -n --no-dry-run",
+            "git add -A -n --no-dry",
+            # This `-n` names a file.
+            "git add -A -- . -n",
+            "git add -A --pathspec-from-file -n",
+            "git add -A > -n",
+            # This `-n` is no argument of `git add`.
+            "git add -A # -n only lists the files",
+            "git add -A $(ls -n src)",
+            "git add -A `ls -n src`",
+            "git add -A --pathspec-from-file <(ls -n src)",
+            "echo $(git add -A .) -n",
+            # What the substitution adds is not visible here.
+            "git add -A -n $(cat options)",
+            # A quoted name that ends in ">" is no redirection.
+            "git add -A -n 'a>' --no-dry-run",
+            # The match ends before the last argument.
+            "git add -A -n \\\n  --no-dry-run",
+            "git add -A -n 'a;b' --no-dry-run",
+            # A comment has no next line; the second add is real.
+            "git add -n . # only a list \\\ngit add -A",
+        ):
+            with self.subTest(command=command):
+                out = self._run(command)
+                self.assertEqual("deny", decision(out))
+                self.assertIn("stray.txt", out)
+
+    def test_a_dry_run_does_not_cover_the_next_add(self) -> None:
+        Path(self.repo, "stray.txt").write_text("junk\n")
+        out = self._run("git add -A --dry-run && git add -A")
+        self.assertEqual("deny", decision(out))
+        self.assertIn("stray.txt", out)
+
 
 class GitReadDirectory(unittest.TestCase):
     """A measurement that does not say which repository it measured."""

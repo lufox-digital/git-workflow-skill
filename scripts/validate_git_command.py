@@ -951,8 +951,48 @@ def _untracked_files(repo_dir: str) -> list[str] | None:
     return [path for path in p.stdout.split("\0") if path]
 
 
+def _arguments_of_add(tokens: list[str]) -> list[str]:
+    """The arguments up to `--`, a comment, or the `)` that ends a subshell."""
+    arguments = []
+    for token in tokens:
+        if token == "--" or token.startswith("#"):
+            break
+        if token.endswith(")") and "(" not in token:
+            # `(cd x && git add -A -n)`
+            arguments.append(token.rstrip(")"))
+            break
+        arguments.append(token)
+    return arguments
+
+
+def _add_is_dry_run(tokens: list[str]) -> bool:
+    """True when these arguments of `git add` only list what it would stage.
+
+    The last of `-n`, `--dry-run` and `--no-dry-run` decides, as in git. A
+    `-n` that names a file does not count. What a substitution such as `$(…)`
+    adds is unknown, so a command with one is no dry run. Upper-case `-N`
+    (intent to add) writes to the index.
+    """
+    dry_run = False
+    previous = ""
+    for option in _arguments_of_add(tokens):
+        if re.search(r"[$<>]\(|`", option):
+            return False
+        is_short_n = re.fullmatch(r"-[A-Za-z]+", option) and "n" in option
+        names_file = previous == "--pathspec-from-file" or previous.endswith((">", "<"))
+        if option.startswith("--no-d"):  # git accepts --no-dry, too
+            dry_run = False
+        elif (option == "--dry-run" or is_short_n) and not names_file:
+            dry_run = True
+        previous = option
+    return dry_run
+
+
 def blanket_git_add(cmd: str, cwd: str = "", untracked=_untracked_files) -> str | None:
-    """Deny `git add -A|--all|.` while untracked, non-ignored files exist."""
+    """Deny `git add -A|--all|.` while untracked, non-ignored files exist.
+
+    A dry run stages nothing and passes.
+    """
     cmd = QUOTED_HEREDOC.sub(" ", cmd or "")
     for m in _GIT_ADD.finditer(cmd):
         if _gate_disabled(cmd, m.start()):
@@ -960,8 +1000,14 @@ def blanket_git_add(cmd: str, cwd: str = "", untracked=_untracked_files) -> str 
         rest = m.group("rest")
         try:
             tokens = shlex.split(rest)
+            dry_run = _add_is_dry_run(tokens)
         except ValueError:
+            # An open quote or a line that continues: these may not be all
+            # arguments, so nothing here proves a dry run.
             tokens = rest.split()
+            dry_run = False
+        if dry_run:
+            continue
         options = [t for t in tokens if t.startswith("-")]
         operands = [t for t in tokens if not t.startswith("-")]
         blanket = any(
