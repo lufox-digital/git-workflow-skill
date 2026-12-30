@@ -5154,6 +5154,16 @@ If it still reads *Open*:
    both in order, "Autodetect manual merge is off" only after reading it off.
    Never close the PR by hand: it would be recorded as closed, not merged.
 
+Switching the setting on later does not mark an already merged PR by itself:
+it still read *Open* right after the switch and showed *Merged* after the next
+push to the base branch (observed once on Forgejo, 2026-12-13). Saving the
+setting queues no check (`UpdateRepositoryUnits` in
+`services/repository/setting.go`). A push to the base branch queues every open
+PR that targets this branch (`TestPullRequest` in `services/pull/pull.go`, read
+at Forgejo v15.0.10). So in this case report that the setting is on now and
+that Forgejo checks the PR after the next push to the base branch, instead of
+"detection still pending". Read the PR again a little after that push.
+
 ### Repository merge settings live per repository
 
 - `app.ini` `[repository.pull-request]` only has `DEFAULT_MERGE_STYLE` and
