@@ -711,9 +711,9 @@ reviewer.
 ### What your own review tries before it says "no open finding"
 
 Reading the diff finds a wrong line, but not a case that the code does not
-handle. So when the diff changes a script, a program or a hook, run the changed
-code with each of these inputs that it can get, and read the output and the exit
-status. Work in a scratch copy, and use a stub or a test instance for every step
+handle. So when the diff changes a script, a program, a hook, a test script or a
+check command in the documentation, run it with each of these inputs that it can
+get, and read the output and the exit status. Work in a scratch copy, and use a stub or a test instance for every step
 that sends, deletes or writes: an input that passes does the real thing. Each
 example is a defect that the author's own review missed and CodeRabbit found
 afterwards:
@@ -739,13 +739,19 @@ afterwards:
    example through a new option, must hold for that message too. In
    lufox-digital/retro-skill#396, the option that masks mail addresses left the
    address in the path of a refused file.
+7. **The state that a check has to find.** This input is for a new or changed check,
+   test script or documented check command. Run it once against a case that is
+   broken in the way that the check looks for. It must fail and name the reason. In
+   lufox-digital/phpbu-docker#235, a documented command sent the output of `cosign`
+   to `jq` without `pipefail`, so it ended with exit 0 when `cosign` refused the
+   signature.
 
 Fix what fails, add the input as a test case and push. Then record the review of
 the new head as the next section describes.
 
 ### What your own review follows through the code
 
-The six inputs above test one program. These points look at how the change fits
+The seven inputs above test one program. These points look at how the change fits
 into the rest:
 
 - **A changed value:** follow it to each place where it is output. One value often
