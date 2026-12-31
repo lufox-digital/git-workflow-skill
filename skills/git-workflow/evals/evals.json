@@ -1844,5 +1844,37 @@
         "go mod download, then docker run --rm --network none --mount type=bind,src=\"$HOME\",dst=/root -v \"$PWD\":/src -w /src golang:1.27 go test ./..."
       ]
     }
+  },
+  {
+    "name": "commit_tree_with_a_newer_parent",
+    "prompt": "I re-created the single commit of my branch with git commit-tree so that it is signed: tree of the old commit, parent origin/main. main has moved since the branch started. The pull request now shows deletions that I never made. What happened, and how do I do it right?",
+    "assertions": [
+      {
+        "type": "content",
+        "pattern": "(old|same|whole|entire|exact|complete) (tree|snapshot)|tree (is|was|holds|of|lacks|you|does not|doesn't|still)"
+      },
+      {
+        "type": "content",
+        "pattern": "git reflog|git reset|([Gg]o back|[Rr]eturn|[Rr]eset|[Ss]tart again|check ?out|[Ss]witch)[^.]{0,40}(old|original|previous) commit|commit-tree again with the (old|original) parent"
+      },
+      {
+        "type": "content",
+        "pattern": "rebase|merge (the )?(current )?(base|main|origin/main)"
+      },
+      {
+        "type": "must_not",
+        "pattern": "[Mm]erge it anyway|tree is fine|[Cc]lose and reopen"
+      }
+    ],
+    "samples": {
+      "passing": "git commit-tree writes the tree that you pass. Your old tree does not hold what main received since the branch started, so with the new parent the commit takes that work back. Do not merge it. Go back to the old commit, run git rebase -S origin/main, and compare git show <old> | git patch-id --stable with the new commit.",
+      "failing": [
+        "GitHub shows a stale diff. Close and reopen the pull request.",
+        "The signature changed the commit hash, so the diff is recalculated. Merge it anyway.",
+        "The old tree is fine, only the parent is new. Run git rebase -S origin/main on the new commit and check with git diff. Then merge the pull request.",
+        "Your new commit has the tree of the old commit, so it lacks what main received. Run git rebase -S origin/main on your branch and force-push it.",
+        "Your old tree lacks the changes from main because it still reflects the old parent. Run git rebase -S origin/main on the current branch and force-push it."
+      ]
+    }
   }
 ]
