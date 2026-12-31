@@ -189,17 +189,60 @@ check "two gate reads" "2" "$(gate_reads)"
 check "nothing merged" "0" "$(merges)"
 check "no gh calls" "" "$(calls)"
 
-echo "case 6: still waiting when --max-wait runs out — exit 1, bounded, nothing merged"
+# Time over on a waiting step is no refusal: exit 75, so that the caller can
+# tell it from a shut gate (exit 1) without reading the text.
+echo "case 6: still waiting when --max-wait runs out — exit 75, bounded, nothing merged"
 reset
 st status.json await-review "$RWHY"
 out=$(run --wait --interval 20 --max-wait 50); rc=$?
 err=$(cat "$STUB_DIR/err")
-check "exit code" "1" "$rc"
+check "exit code" "75" "$rc"
 check "sleeps 20 20 10" "20 20 10" "$(sleeps)"
 check "four gate reads" "4" "$(gate_reads)"
 check "nothing merged" "0" "$(merges)"
 says  "names the timeout" "still await-review: $RWHY after 50s" "$err"
 check "logs an unchanged step once" "1" "$(grep -c 'waiting on' "$STUB_DIR/err")"
+says  "says that it is no refusal" "time over, not a refusal" "$err"
+says  "names the head for the next call" "run the same command again with --match-head 499b3ea8deadbeef" "$err"
+
+for step in wait await-checks await-capacity; do
+  echo "case 6b: time over on $step — exit 75"
+  reset
+  st status.json "$step" "$UWHY"
+  out=$(run --wait --interval 20 --max-wait 20); rc=$?
+  check "exit code" "75" "$rc"
+  check "nothing merged" "0" "$(merges)"
+done
+
+echo "case 6b2: checks that never reported — the command of the gate is printed"
+reset
+st status.json await-checks "required check(s) never reported"
+sed -i 's/{"action":/{"cmd": "gh pr close 745 \&\& gh pr reopen 745", "action":/' "$STUB_DIR/status.json"
+out=$(run --wait --interval 20 --max-wait 20); rc=$?
+check "exit code" "75" "$rc"
+says  "names the action" "  action: gh pr close 745 && gh pr reopen 745" "$(cat "$STUB_DIR/err")"
+
+echo "case 6b3: a team can still answer — its command is conditional and not printed"
+reset
+st status.json await-review "Wait for the team, or withdraw the request when nobody is expected to answer it"
+sed -i 's/{"action":/{"cmd": "gh api -X DELETE x", "action":/' "$STUB_DIR/status.json"
+out=$(run --wait --interval 20 --max-wait 20); rc=$?
+check "exit code" "75" "$rc"
+check "no action line" "0" "$(grep -c '^  action: ' "$STUB_DIR/err")"
+
+echo "case 6c: a waiting step without --wait — exit 1 at once, no time was over"
+reset
+st status.json await-capacity "$UWHY"
+out=$(run); rc=$?
+check "exit code" "1" "$rc"
+check "no sleep" "" "$(sleeps)"
+
+echo "case 6d: the step turns into a refusal at the last read — exit 1, not 75"
+reset
+st status.1.json wait "$UWHY"
+st status.json fix-ci "required check(s) failing: build"
+out=$(run --wait --interval 20 --max-wait 20); rc=$?
+check "exit code" "1" "$rc"
 
 # One budget for both waits: 20 s for the gate, 20 s in the queue, then out.
 echo "case 7: --max-wait covers the gate wait and the queue wait together"
@@ -208,7 +251,7 @@ st status.1.json wait "$UWHY" true
 st status.json merge clean true null OPEN '"head": "feature/x", "base": "main"'
 pr graphql.json OPEN true
 out=$(run --wait --interval 20 --max-wait 40); rc=$?
-check "exit code" "1" "$rc"
+check "exit code" "75" "$rc"
 check "sleeps 20 (gate) 20 (queue)" "20 20" "$(sleeps)"
 says  "names the timeout" "still in the merge queue after 40s" "$(cat "$STUB_DIR/err")"
 

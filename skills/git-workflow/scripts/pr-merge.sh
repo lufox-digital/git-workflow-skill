@@ -144,9 +144,17 @@
 # (reported at the first read that shows it, also with --wait), or its head
 # conflicts with an entry of the merge queue; with --wait also: the gate
 # turned to a step that is not a waiting one (request-review once the checks
-# have settled), it still answered a waiting step when --max-wait ran out,
-# the entry left the queue unmerged, or was still queued when --max-wait ran
-# out.
+# have settled), --max-wait ran out while it still answered a request-review that
+# was waited out (checks not settled, or a CodeRabbit wait under
+# --request-coderabbit), the entry left the queue unmerged, or was outside the
+# queue at the last read before --max-wait ran out.
+# 75 only with --wait: --max-wait ran out, and the last read still answered a
+# waiting step (wait, await-review, await-checks, await-capacity) or the entry
+# was still in the queue. Nothing was refused. Read the printed reason or gate:
+# when it names an action, do that first (await-checks: checks that never
+# reported), else run the same command again, with --match-head and the head when
+# the message names one: without it, a head pushed in between is accepted. It names
+# none while GitHub still shows the head before a push.
 # 2 an error — usage, lookup, the merge call itself failed, or it exited 0
 # while nothing merged and nothing entered the queue; a merge that would close
 # stacked pull requests (see --retarget-stacked); a green check carries a
@@ -158,7 +166,7 @@
 # --request-coderabbit also: the comment read before posting the review
 # request, or the post itself, failed (never retried; a failed read while
 # waiting after a request is not an outcome). 1 is retryable
-# later; 2 needs a human.
+# later; 2 needs a human; 75 needs more time, or the action in its reason.
 
 # SPDX-License-Identifier: MIT
 # SPDX-FileCopyrightText: Lufox Digital GmbH
@@ -202,6 +210,8 @@ WAIT_INTERVAL=20; WAIT_MAX=3600; WAIT_TUNED=0
 # One read during --wait may take at most this long (the bound pr-status.sh
 # puts on its own rate-limit lookup).
 WAIT_READ_MAX=15
+# EX_TEMPFAIL of sysexits.h: the time is over, and nothing was refused.
+EXIT_TIME_OVER=75
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 die() { printf 'pr-merge: %s\n' "$1" >&2; exit 2; }
@@ -895,6 +905,23 @@ many_waits_note() {
   [[ "$others" -gt 0 ]] || return 0
   printf 'pr-merge: note: %s other pr-merge.sh --wait call(s) run beside this one; pr-sweep.sh drives a list of pull requests in one process (it passes on no options such as --self-reviewed or --request-coderabbit)\n' "$others" >&2
 }
+# time_over_note: the last lines of an exit 75. A new call binds to the head of its
+# own first read, so the head that this call was bound to is named. Not while GitHub
+# still shows the head before a push: --match-head refuses that one, and without it
+# the new call waits for the pushed head again.
+time_over_note() {
+  local head="$MATCH_HEAD" cmd
+  if [[ -n "$STALE_FROM" ]] && jq -e --arg old "$STALE_FROM" '.headOid == $old' <<<"$STATUS" >/dev/null 2>&1; then head=""; fi
+  # Only await-checks: the commands of the other waiting steps (withdraw the request
+  # to a team, amend and push again) hold under a condition that the reason names.
+  cmd=""
+  if [[ "$ACTION" == "await-checks" ]]; then
+    cmd=$(jq -r '.next | select(.action == "await-checks") | .cmd // empty' <<<"$STATUS" 2>/dev/null) || cmd=""
+  fi
+  [[ -z "$cmd" ]] || printf '  action: %s\n' "$cmd" >&2
+  printf '  time over, not a refusal: when an action is named and its condition holds, do that first; else run the same command again%s\n' \
+    "${head:+ with --match-head $head}" >&2
+}
 # The next sleep: what is left of --max-wait and of the wall-clock deadline,
 # at most --interval, and at most what is left of a hold for the start of
 # CodeRabbit. Once one of the first two is used up it is 0 or less, which ends
@@ -1021,11 +1048,13 @@ EOF
   if [ "$out_seen" -ge 1 ]; then
     printf 'pr-merge: %s#%s was outside the merge queue at the last read (state=%s) when the wait ran out; gate:\n' \
       "$REPO" "$PR" "$state" >&2
-  else
-    printf 'pr-merge: %s#%s is still in the merge queue after %ss; gate:\n' "$REPO" "$PR" "$WAIT_MAX" >&2
+    "$SCRIPT_DIR/pr-status.sh" -R "$REPO" "$PR" >&2
+    exit 1
   fi
+  printf 'pr-merge: %s#%s is still in the merge queue after %ss; gate:\n' "$REPO" "$PR" "$WAIT_MAX" >&2
   "$SCRIPT_DIR/pr-status.sh" -R "$REPO" "$PR" >&2
-  exit 1
+  time_over_note
+  exit "$EXIT_TIME_OVER"
 }
 
 # --wait on a waiting step: re-read the gate every --interval seconds until it
@@ -1491,6 +1520,11 @@ if [ "$WAIT" = "1" ] && [ "$DRY" != "1" ] && gate_waitable && [ "$INQUEUE" != "t
     printf 'pr-merge: %s#%s: the wait ran out and the last read of the gate failed; read it before reporting anything:\n    pr-status.sh -R %s %s\n' \
       "$REPO" "$PR" "$REPO" "$PR" >&2
     exit 2
+  fi
+  if is_waiting "$ACTION" && [ "$INQUEUE" != "true" ]; then
+    printf 'pr-merge: not merging %s#%s — still %s: %s after %ss\n' "$REPO" "$PR" "$ACTION" "$WHY" "$WAIT_MAX" >&2
+    time_over_note
+    exit "$EXIT_TIME_OVER"
   fi
   if gate_waitable && [ "$INQUEUE" != "true" ]; then
     printf 'pr-merge: not merging %s#%s — still %s: %s after %ss\n' "$REPO" "$PR" "$ACTION" "$WHY" "$WAIT_MAX" >&2
