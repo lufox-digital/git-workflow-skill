@@ -4334,6 +4334,10 @@ done
 git update-ref "refs/heads/$(git branch --show-current)" "${new[$old_head]}" "$old_head"
 ```
 
+Keep the old parent, also when the base has moved. `git commit-tree` writes exactly the tree that you pass. An old tree with a newer base commit as its parent makes a commit that takes back everything the base received in between. No conflict stops you. `git diff <base>...<branch>` shows the newer work reversed: lines that the base added are deletions of your commit, and a file that the base deleted is back. When it happened already, reset the branch to the old commit first (`git reflog`), because a rebase of the wrong commit changes nothing.
+
+To bring the branch of a contributor up to date, use the signed merge described after this block. Your own branch without merges can also be rebased first and re-created after that. In that case, compare each new commit with the commit from before the rebase, as described in § *After a rebase, `range-diff` is what says the review still holds*. For one commit the ranges are `git range-diff <old>^! <new>^!`. Observed 2026-12-30: a script re-signed several branches with the current `origin/main` as the parent, and two of them took back text that had been merged in between. It was found before a merge.
+
 If the branch is out of date, merge the current base in with one signed merge (`git merge -S --signoff origin/main`; the merge is your own commit, so the sign-off is yours) rather than rebasing.
 
 This adds the pusher's committer signature. It does not add or forge a `Signed-off-by` — the message is copied byte for byte — so the warning above about signing off on another author's work does not apply. The contributor stays the author.
