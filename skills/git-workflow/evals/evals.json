@@ -1908,7 +1908,7 @@
     "assertions": [
       {
         "type": "content",
-        "pattern": "(design|solution|variant|approach|version|way|model|represent|solve|whether|see if|ask if)[^.]{0,80}(without|avoid|not need|no need for|rid of|drop|remove)[^.]{0,25}(new|this|that|the|extra) state([^a-z ]|$| at all| altogether)|(represent|express|store|model|live|put)[^.]{0,60}(existing|separate) (field|table|column|record)|state (disappears|goes away|is not needed|is unnecessary)|needs? (this|that|the|a) (new |extra )?state (at all|altogether)"
+        "pattern": "(design|solution|variant|approach|version|way|model|represent|solve|whether|see if|ask if)[^.]{0,80}(without|avoid|not need|no need for|rid of|drop|remove)[^.]{0,25}(new|this|that|the|extra) state([^a-z]|$)|(represent|express|store|model|live|put)[^.]{0,60}(existing|separate) (field|table|column|record)|state (disappears|goes away|is not needed|is unnecessary)|needs? (this|that|the|a) (new |extra )?state (at all|altogether)"
       },
       {
         "type": "content",

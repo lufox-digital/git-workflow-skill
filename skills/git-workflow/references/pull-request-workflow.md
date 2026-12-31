@@ -1618,8 +1618,9 @@ the second one is among those that apply, start with it:
 - **Most findings of a round come from one state or concept that the change
   introduced.** Do not repair them one by one. List the parts of the program that
   have to know the state or concept, and look for a smaller design without it:
-  - It does all that the task asks for: build it. It is a new diff, so its review
-    starts again with the first round.
+  - It does all that the task asks for, and the user did not choose the present
+    design: build it. It is a new diff, so its review starts again with the first
+    round.
   - It leaves out something that the task asks for, or the user chose the present
     design: name the size of both variants and what the smaller one leaves out, and
     let the user choose.
