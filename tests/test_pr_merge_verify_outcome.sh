@@ -359,15 +359,25 @@ says     "says that it is merged" "The queue merged it; GitHub can show it as op
 # The defect the first version had: pr-status.sh --watch returns on
 # address-comments, rebase or fix-ci while the entry is still queued. A wait
 # keyed on the PR itself holds on until --max-wait.
-echo "case 13: --wait, still queued for the whole --max-wait — exit 1, bounded"
+echo "case 13: --wait, still queued for the whole --max-wait — exit 75, bounded"
 make_status true; make_gh; reset
 make_pr graphql.json OPEN true -
 out=$(runw --interval 20 --max-wait 40); rc=$?
 err=$(cat "$STUB_DIR/err")
-check "exit code" "1" "$rc"
+check "exit code" "75" "$rc"
 check "1 enqueue read + 3 wait reads" "4" "$(graphql_calls)"
 says  "names the timeout" "still in the merge queue after 40s" "$err"
+says  "says that it is no refusal" "time over, not a refusal" "$err"
+says  "warns of a push, which drops the entry" "push nothing" "$err"
 check "gate read once" "1" "$(status_calls)"
+
+echo "case 13b: --wait, outside the queue at the last read — exit 1, not 75: it can have been dropped"
+make_status true; make_gh; reset
+make_pr graphql.1.json OPEN true -
+make_pr graphql.2.json OPEN false -
+out=$(runw --max-wait 0); rc=$?
+check "exit code" "1" "$rc"
+says "names the state" "was outside the merge queue at the last read" "$(cat "$STUB_DIR/err")"
 
 echo "case 14: --wait, a failed read in between is not an outcome"
 make_status true; make_gh; reset
@@ -431,7 +441,7 @@ printf '%s\n' "\$1" >> "$STUB_DIR/sleep.log"
 SLEEP
 chmod +x "$STUB_DIR/sleep"; rm -f "$STUB_DIR/sleep.log"
 out=$(runw --interval 20 --max-wait 30); rc=$?
-check "exit code" "1" "$rc"
+check "exit code" "75" "$rc"
 check "sleeps 20 then 10" "20 10" "$(tr '\n' ' ' < "$STUB_DIR/sleep.log" | sed 's/ $//')"
 
 echo "case 21: --wait, out, in, out, in, merged — a single read outside never adds up"
@@ -446,14 +456,14 @@ out=$(runw); rc=$?
 check "exit code" "0" "$rc"
 check "no gate read" "0" "$(status_calls)"
 
-echo "case 22: --wait, one failed read early, then queued to the end — exit 1, not 2"
+echo "case 22: --wait, one failed read early, then queued to the end — exit 75, not 2"
 make_status true; make_gh; reset
 make_pr graphql.1.json OPEN true -
 make_pr graphql.3.json OPEN true -
 make_pr graphql.4.json OPEN true -
 out=$(runw --interval 20 --max-wait 40); rc=$?
 err=$(cat "$STUB_DIR/err")
-check "exit code" "1" "$rc"
+check "exit code" "75" "$rc"
 says "names the timeout" "still in the merge queue after 40s" "$err"
 
 # The wall clock bounds the wait too, including the time the reads take. Here
@@ -470,7 +480,7 @@ t0=$SECONDS
 out=$(runw --interval 1 --max-wait 2); rc=$?
 took=$((SECONDS - t0))
 rm -f "$STUB_DIR/slow"
-check "exit code" "1" "$rc"
+check "exit code" "75" "$rc"
 if [ "$took" -le 5 ]; then echo "  ok   stopped after $took seconds"; else echo "  FAIL ran $took seconds, expected about 4"; fail=1; fi
 
 # A read that hangs must not hold the wait past --max-wait: it is cut at 15 s

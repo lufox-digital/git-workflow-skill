@@ -326,7 +326,7 @@ chmod +x "$WORK/bin/git"
 reset
 run "$CLONE" pr-merge.sh --wait --interval 1 --max-wait 2
 rm "$WORK/bin/git"
-check "git ls-remote fails during --wait: exit" 1 "$rc"
+check "git ls-remote fails during --wait: exit" 75 "$rc"
 holds "git ls-remote fails during --wait: waits for the pushed head" "GitHub still shows ${HEAD_OID:0:8}, the head before the push of ${PUSHED:0:8}" "$err$out"
 holds "git ls-remote fails during --wait: says what helps when the push was lost" "re-stamp the commit and push again" "$err$out"
 lacks "git ls-remote fails during --wait: no merge" "$MERGE_CALL" "$calls"

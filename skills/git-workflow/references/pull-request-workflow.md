@@ -200,7 +200,14 @@ It reads `pr-status.sh --json` and refuses unless `NEXT` is `merge`, printing
 the gate that is shut instead. With `--wait` it re-reads a waiting step
 (`wait`, `await-review`, `await-checks`, `await-capacity`, and `request-review`
 while the checks have not settled) until it turns into `merge` or another
-step, and waits for a queue entry until it merges, within `--max-wait`. A push
+step, and waits for a queue entry until it merges, within `--max-wait`. Exit 75
+means that the time ran out on `wait`, `await-review`, `await-checks` or
+`await-capacity`, or while the entry was still in the queue. For a queued entry push
+nothing and run the same command again. Otherwise read the reason: when it names an
+action whose condition holds, do that first, else run the same command again. Add
+`--match-head` and the SHA when the message names one. Exit 1 means that the gate is shut, that the time ran out on
+`request-review`, or that the entry was outside the queue: read the step or the gate
+that it prints. A push
 while it waits for the gate ends the call (exit 2): review the new head and run it
 again. See
 `references/merge-gate-watcher.md` § *Watching a queued PR*. When it does merge it uses the method the repository allows and drops `--delete-branch` where a merge queue is active,
@@ -825,6 +832,25 @@ into the rest:
   code path dead.
 - **"Follows the pattern of X":** write this only when you read all of X with its
   comments. Say which parts you took over and which ones you left out.
+
+Answer these three questions before each push. On 37 pull requests, review bots
+made about 46 findings after the author's own review, and 31 of them were one of
+these three:
+
+- **Is a sentence wider than the code?** Take each sentence about the change in the
+  changelog, the manual, the pull request description and the code comments. Name
+  the lines that make it true, then look for one case for which it is false, first
+  for words such as "all", "every", "never" and "no longer". When you find a case,
+  extend the code or narrow the sentence.
+- **Which other path calls the same method or carries the same flag?** Search all
+  callers of each method whose arguments, result or meaning you changed, and each
+  place that sets or reads the flag. Read the paths that run rarely: the error
+  path, the retry, the restore, the move back, the result that is returned instead
+  of thrown. In one change, a save call got a new argument, and two restore paths
+  that call the same method kept the old behavior.
+- **Does each new class have a test that declares it?** Where the test framework has
+  such a declaration, for example `#[CoversClass]` in PHPUnit, a test that only
+  runs through the class does not count, and a coverage report can leave it out.
 
 ### Putting the self-review on the record (#203)
 

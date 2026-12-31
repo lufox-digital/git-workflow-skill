@@ -189,10 +189,18 @@ says "the pushed head named" "--wait started on $H2, but the head is $H3" "$OUT"
 for action in merge fix-ci request-review; do
     { stale; st "$action" $H1; } > "$STUB_DIR/seq"
     run --wait --self-reviewed --interval 20 --max-wait 40
-    check "the old head answers $action: waited on, exit 1" "1" "$RC"
+    check "the old head answers $action: waited on, exit 75" "75" "$RC"
     check "the old head answers $action: nothing merged or posted" "" "$(cat "$STUB_DIR/merge.log" "$STUB_DIR/comment.log")"
     says "the old head answers $action: named" "GitHub still shows 11111111, the head before the push of 22222222" "$OUT"
+    # --match-head with the pushed commit would refuse the head that GitHub shows.
+    check "the old head answers $action: no head for the next call" "0" "$(grep -c -- 'again with --match-head' <<<"$OUT")"
+    check "the old head answers $action: no command of that step" "0" "$(grep -c '^  action: ' <<<"$OUT")"
 done
+
+stale | sed 's/"next":{/"next":{"cmd":"git commit --amend",/' > "$STUB_DIR/seq"
+run --wait --interval 20 --max-wait 40
+check "GitHub shows the old head to the end: exit 75" "75" "$RC"
+check "GitHub shows the old head to the end: no command, no head" "0" "$(grep -cE '^  action: |again with --match-head' <<<"$OUT")"
 
 echo "case 17: the queue merged another head than the one --wait started on"
 st merge $H1 > "$STUB_DIR/seq"
