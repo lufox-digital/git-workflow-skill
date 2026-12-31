@@ -937,6 +937,31 @@
     ]
   },
   {
+    "name": "two_green_prs_conflict_in_the_merge_queue",
+    "prompt": "Pull requests #41 and #42 of our repository are both green, reviewed and CLEAN. Both change the same table in docs/limits.md. The repository has a merge queue. I want to start two pr-merge.sh calls at the same time, one for each. Is that fine?",
+    "assertions": [
+      {
+        "type": "content",
+        "pattern": "merge-tree|merge (the )?(two |both )?(heads|branches)"
+      },
+      {
+        "type": "content",
+        "pattern": "one after (the other|another)|sequential|pr-sweep|not (at the same time|in parallel|together|simultaneously)|(first|then)[^.]{0,60}(queue|enqueue)"
+      },
+      {
+        "type": "content",
+        "pattern": "rebase"
+      }
+    ],
+    "samples": {
+      "passing": "No, not at the same time. CLEAN compares each pull request with main only, so the two can still conflict with each other, and the queue would remove the later one with merge_conflict. pr-merge.sh tests the head against each entry of the queue with git merge-tree, but two calls at the same time do not see each other. Queue #41 first and start the call for #42 when #41 is in the queue. If they conflict, wait until #41 has merged, rebase #42 and resolve the conflict.",
+      "failing": [
+        "Yes. Both are CLEAN and green, so the queue merges them in order. Start both calls.",
+        "Yes, the merge queue tests the combination of both. If one fails, queue it again."
+      ]
+    }
+  },
+  {
     "name": "queued_is_not_running",
     "prompt": "My PR has been waiting on CI for forty minutes and the status tool says the required checks are still running. Should I enqueue it for merge so it goes in as soon as they finish?",
     "assertions": [

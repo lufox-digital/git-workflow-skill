@@ -90,7 +90,7 @@ Without an order to merge, do not merge and do not start `/pr-finish` yourself. 
 ./scripts/verify-git-workflow.sh /path/to/repository
 # Gate state, next action (no PR: the one of the current branch, without -R):
 ./scripts/pr-status.sh [[-R owner/repo | -R host/group/project] PR | owner/repo#N | PR URL | MR URL] [--json] [--watch] [--stuck-after MIN] [--threads]
-# Merge; refuses when the gate is shut:
+# Merge; refuses when the gate is shut or the head conflicts with a merge queue entry:
 ./scripts/pr-merge.sh [[-R owner/repo] PR | owner/repo#N | PR URL] [--dry-run|--self-reviewed|--retarget-stacked|--accept-step-failures] [--match-head SHA] [--wait [--interval SEC] [--max-wait SEC] [--request-coderabbit]]
 # Many PRs to merge, one `owner/repo N SHA` per line, SHA = the reviewed commit (optional; without it `request-review` stops the sweep); stops on any NEXT it does not handle:
 ./scripts/pr-sweep.sh [--interval SEC] [--timeout SEC] [--attention FILE] LISTFILE
