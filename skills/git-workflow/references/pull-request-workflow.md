@@ -1608,12 +1608,27 @@ A later brief also names what changed since the last round, and the limits that 
 accepted. Each interim report to
 the user says how much the change has grown since the first round.
 
-Two observations end the loop early:
+Three observations interrupt the loop. Decide first, before the next repair. When
+the second one is among those that apply, start with it:
 
 - **The fixes grow the change far beyond what was ordered.** A fix that turns one
   line into hundreds of lines is a new decision. Stop, name the size of both
   variants, and say what the smaller one leaves out. Let the user choose before you
   build on.
+- **Most findings of a round come from one state or concept that the change
+  introduced.** Do not repair them one by one. List the parts of the program that
+  have to know the state or concept, and look for a smaller design without it:
+  - It does all that the task asks for, and the user did not choose the present
+    design: build it. It is a new diff, so its review starts again with the first
+    round.
+  - It leaves out something that the task asks for, or the user chose the present
+    design: name the size of both variants and what the smaller one leaves out, and
+    let the user choose.
+  - You find none, or the task asks for the state itself: repair all listed parts in
+    one pass. When the first or the next point applies too, follow that one instead.
+
+  One change needed 902 lines, and two rounds had seven major findings, nearly all
+  from one new state of a record. The design without that state needed 130 lines.
 - **Two rounds in a row find defects that the last fix brought into the same
   mechanism.** Return to the last state that you measured and document the limit.
   Then ask the user whether the smaller scope is enough. Before you ask, find the
@@ -1633,7 +1648,10 @@ put all four into every brief; for two clean rounds, put two into each:
 - security: who can reach this, and what does a retry or a replay do;
 - tests: for each test, which change of the code turns it red;
 - texts: does every sentence in messages, docs and the commit message hold,
-  also those about behaviour that existed before the change.
+  also those about behaviour that existed before the change; and can the reader do
+  what the text advises, at the place where the text appears. One message advised a
+  shorter period on a page that offers only whole months, so a user with one month
+  could not follow it. Two readers had checked only whether the sentence was true.
 
 For the two clean rounds, every later commit resets the count, a text fix
 included; a round on a small delta is short. A rebase keeps the count when
