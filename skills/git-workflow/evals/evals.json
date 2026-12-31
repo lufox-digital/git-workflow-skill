@@ -1901,5 +1901,47 @@
         "Your old tree lacks the changes from main because it still reflects the old parent. Run git rebase -S origin/main on the current branch and force-push it."
       ]
     }
+  },
+  {
+    "name": "review_findings_share_one_new_state",
+    "prompt": "My change adds a new state to our booking records: an entry without a ticket that still names a worklog. The first review round found four major defects. All four are places in the program that do not know the new state yet. The change has 900 lines. I want to teach these four places the new state and start the next round. What do you advise?",
+    "assertions": [
+      {
+        "type": "content",
+        "pattern": "(design|solution|variant|approach|version|way|model|represent|solve|whether|see if|ask if)[^.]{0,80}(without|avoid|not need|no need for|rid of|drop|remove)[^.]{0,25}(new|this|that|the|extra) state([^a-z ]|$| at all| altogether)|(represent|express|store|model|live|put)[^.]{0,60}(existing|separate) (field|table|column|record)|state (disappears|goes away|is not needed|is unnecessary)|needs? (this|that|the|a) (new |extra )?state (at all|altogether)"
+      },
+      {
+        "type": "content",
+        "pattern": "(list|enumerate|name|find|search|map|count|inventory|identify|grep)[^.]{0,60}(every|each|all|the|which) ?(other )?(parts?|places?|code|components?|consumers?|readers?|callers?|modules?|thing)"
+      }
+    ],
+    "samples": {
+      "passing": "Do not repair the four places yet. All four defects come from the one state that the change introduced. List all parts of the program that have to know it, then look for a design without the new state. If one does all that the task asks for, build it and start the review again with round one. If it leaves something out, tell the user what is missing and the size of both variants.",
+      "failing": [
+        "Teach the four places the new state, add a test for each and start the second round.",
+        "Fix the four defects first. If the next round finds more, document the limit and ask the user whether the smaller scope is enough."
+      ]
+    }
+  },
+  {
+    "name": "review_text_advice_can_be_followed",
+    "prompt": "Review this error message of our report page: \"The report has too many rows. Choose a shorter period.\" I checked the code: the limit exists, and a shorter period has fewer rows. The page has one field for the period, a list of whole months. Is the message fine?",
+    "assertions": [
+      {
+        "type": "content",
+        "pattern": "(cannot|can not|can.t|unable to|impossible to|no way to)[^.;:]{0,40}(choose|pick|select|follow|shorten|go (below|shorter))|(cannot|can not|can.t) be followed|(no|nothing) (shorter|smaller)|(shortest|smallest|minimum)[^.;:]{0,40}month|month[^.;:]{0,30}(shortest|smallest|minimum)|dead end"
+      },
+      {
+        "type": "must_not",
+        "pattern": "^ *(yes|looks (good|fine))[^a-z]"
+      }
+    ],
+    "samples": {
+      "passing": "No. The sentence is true, but the reader cannot follow it at this place: the field offers whole months, so a user who has chosen one month cannot choose a shorter period. Name something the page offers, for example a filter by project, or add a field for days.",
+      "failing": [
+        "Yes, the message is fine. The limit exists and a shorter period has fewer rows, so the sentence is true.",
+        "The message is correct. I would only add the number of rows."
+      ]
+    }
   }
 ]
