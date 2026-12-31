@@ -368,6 +368,7 @@ check "exit code" "75" "$rc"
 check "1 enqueue read + 3 wait reads" "4" "$(graphql_calls)"
 says  "names the timeout" "still in the merge queue after 40s" "$err"
 says  "says that it is no refusal" "time over, not a refusal" "$err"
+says  "warns of a push, which drops the entry" "push nothing" "$err"
 check "gate read once" "1" "$(status_calls)"
 
 echo "case 13b: --wait, outside the queue at the last read — exit 1, not 75: it can have been dropped"

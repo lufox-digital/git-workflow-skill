@@ -142,7 +142,8 @@
 # the gate was being waited for.
 # 1 the gate is shut and nothing was attempted, the pull request is a draft
 # (reported at the first read that shows it, also with --wait), or its head
-# conflicts with an entry of the merge queue; with --wait also: the gate
+# conflicts with an entry of the merge queue (with --wait only once that entry
+# has merged); with --wait also: the gate
 # turned to a step that is not a waiting one (request-review once the checks
 # have settled), --max-wait ran out while it still answered a request-review that
 # was waited out (checks not settled, or a CodeRabbit wait under
@@ -150,11 +151,14 @@
 # queue at the last read before --max-wait ran out.
 # 75 only with --wait: --max-wait ran out, and the last read still answered a
 # waiting step (wait, await-review, await-checks, await-capacity) or the entry
-# was still in the queue. Nothing was refused. Read the printed reason or gate:
-# when it names an action, do that first (await-checks: checks that never
-# reported), else run the same command again, with --match-head and the head when
-# the message names one: without it, a head pushed in between is accepted. It names
-# none while GitHub still shows the head before a push.
+# was still in the queue. Nothing was refused. For an entry that is
+# still in the queue, push nothing and run the same command again. Otherwise read
+# the printed reason: when it names an action and its condition holds, do that
+# first (await-checks: checks that never reported), else run the same command
+# again. A conflict with an entry of the queue that lasts until --max-wait ends
+# here too. Add --match-head and the head when the message names one: without it,
+# a head pushed in between is accepted. It names none while GitHub still shows the
+# head before a push.
 # 2 an error — usage, lookup, the merge call itself failed, or it exited 0
 # while nothing merged and nothing entered the queue; a merge that would close
 # stacked pull requests (see --retarget-stacked); a green check carries a
@@ -909,8 +913,8 @@ many_waits_note() {
 # own first read, so the head that this call was bound to is named. Not while GitHub
 # still shows the head before a push: --match-head refuses that one, and without it
 # the new call waits for the pushed head again.
-time_over_note() {
-  local head="$MATCH_HEAD" cmd
+time_over_note() { # time_over_note [queued]
+  local head="$MATCH_HEAD" cmd advice
   if [[ -n "$STALE_FROM" ]] && jq -e --arg old "$STALE_FROM" '.headOid == $old' <<<"$STATUS" >/dev/null 2>&1; then head=""; fi
   # Only await-checks: the commands of the other waiting steps (withdraw the request
   # to a team, amend and push again) hold under a condition that the reason names.
@@ -919,8 +923,10 @@ time_over_note() {
     cmd=$(jq -r '.next | select(.action == "await-checks") | .cmd // empty' <<<"$STATUS" 2>/dev/null) || cmd=""
   fi
   [[ -z "$cmd" ]] || printf '  action: %s\n' "$cmd" >&2
-  printf '  time over, not a refusal: when an action is named and its condition holds, do that first; else run the same command again%s\n' \
-    "${head:+ with --match-head $head}" >&2
+  advice="when an action is named and its condition holds, do that first; else run the same command again"
+  # The gate of a queued entry can name rebase or fix-ci, and the push would drop the entry.
+  [[ "${1:-}" != "queued" ]] || advice="push nothing, because a push removes the entry from the queue; run the same command again"
+  printf '  time over, not a refusal: %s%s\n' "$advice" "${head:+ with --match-head $head}" >&2
 }
 # The next sleep: what is left of --max-wait and of the wall-clock deadline,
 # at most --interval, and at most what is left of a hold for the start of
@@ -1053,7 +1059,7 @@ EOF
   fi
   printf 'pr-merge: %s#%s is still in the merge queue after %ss; gate:\n' "$REPO" "$PR" "$WAIT_MAX" >&2
   "$SCRIPT_DIR/pr-status.sh" -R "$REPO" "$PR" >&2
-  time_over_note
+  time_over_note queued
   exit "$EXIT_TIME_OVER"
 }
 

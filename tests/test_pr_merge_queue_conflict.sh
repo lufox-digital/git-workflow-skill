@@ -354,10 +354,10 @@ check "exit code" 1 "$rc"
 check "nothing merged" 0 "$(merges)"
 check "waited twice" "20 20" "$(sleeps)"
 
-echo "case 20: --wait, the conflict stays until --max-wait — exit 1"
+echo "case 20: --wait, the conflict stays until --max-wait — exit 75, the time is over"
 reset; queue queue.1.json "" 12 "$H12"; queue queue.json "12=OPEN,true" 12 "$H12"
 out=$(run "$WORK" --wait --interval 20 --max-wait 40); rc=$?
-check "exit code" 1 "$rc"
+check "exit code" 75 "$rc"
 check "nothing merged" 0 "$(merges)"
 says "names the conflict" "still wait: conflicts with" "$(err)"
 

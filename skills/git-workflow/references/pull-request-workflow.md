@@ -202,9 +202,10 @@ the gate that is shut instead. With `--wait` it re-reads a waiting step
 while the checks have not settled) until it turns into `merge` or another
 step, and waits for a queue entry until it merges, within `--max-wait`. Exit 75
 means that the time ran out on `wait`, `await-review`, `await-checks` or
-`await-capacity`, or while the entry was still in the queue. Read the reason; when
-it names no action, run the same command again, with `--match-head` and the SHA when
-the message names one. Exit 1 means that the gate is shut, that the time ran out on
+`await-capacity`, or while the entry was still in the queue. For a queued entry push
+nothing and run the same command again. Otherwise read the reason: when it names an
+action whose condition holds, do that first, else run the same command again. Add
+`--match-head` and the SHA when the message names one. Exit 1 means that the gate is shut, that the time ran out on
 `request-review`, or that the entry was outside the queue: read the step or the gate
 that it prints. A push
 while it waits for the gate ends the call (exit 2): review the new head and run it
