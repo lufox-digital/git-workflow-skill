@@ -231,6 +231,56 @@ rollout hit each of them three times before the detection was written down
 once. Squash is never used — it discards the atomic commits and their
 signatures.
 
+### Before the enqueue: a conflict with an entry of the merge queue
+
+Two green pull requests can conflict with each other. Each one alone reads as
+`CLEAN`, and the queue removes the later one with the reason `merge_conflict`,
+once after 27 minutes in the queue. So `pr-merge.sh` reads the entries of the
+queue before it enqueues, and merges the head with the head of each entry by
+`git merge-tree --write-tree`. No working tree and no branch changes.
+
+- **Conflict:** it enqueues nothing and names the other pull request and the files.
+  Without `--wait` it exits 1. With `--wait` it waits while the other pull request
+  is in the queue, at most until `--max-wait` runs out. When that one merges, the
+  call exits 1 with `rebase`: rebase onto the base branch, resolve the conflict,
+  review the new head and run it again. When that one leaves the queue unmerged,
+  the call goes on and enqueues.
+- **The check cannot run:** one line on stderr that starts with
+  `pr-merge: note:` says what was not checked, and the enqueue goes on. To
+  test by hand, go to a full clone of this repository
+  (`git rev-parse --is-shallow-repository` prints `false`; otherwise run
+  `git fetch --unshallow origin` first). For each number that the note names, run
+  `git fetch origin pull/<n>/head` and `git rev-parse FETCH_HEAD`, do the same for
+  your pull request, and run `git merge-tree --write-tree <sha 1> <sha 2>`; exit 1 is
+  a conflict. When the note
+  names no number, list the entries first:
+
+  ```bash
+  gh api graphql -f query='{repository(owner:"OWNER",name:"REPO"){
+    mergeQueue(branch:"BASE"){entries(first:100){nodes{pullRequest{number}}}}}}'
+  ```
+
+  On a conflict the queue will remove your pull request once the other one merges.
+  Wait for that, then rebase.
+
+The commits come from the clone in the current directory. When it lacks one of
+them, or when it is shallow, the script fetches the heads into a temporary
+repository without file contents. That took 3 to 4 seconds and 12 MB for three
+entries of a repository of 53 MB. All git calls of one check together stop after
+60 seconds (`PR_MERGE_QUEUE_CHECK_MAX`), and without `timeout` nothing is fetched.
+
+Three cases are not covered:
+
+- **Two calls at the same time.** Each one reads the queue before the other one has
+  its entry, so neither sees the conflict. Run `pr-merge.sh` without `--wait` for
+  one pull request after the other: it returns when the entry is in the queue, and
+  the next call normally sees it. GitHub's list of entries can lag for a moment.
+  `pr-sweep.sh` does the same for a list.
+- **A conflict that only two or more entries together cause.** Each entry is
+  tested alone.
+- **A clean merge that breaks the build.** See the combined tree in *Auto-Merge /
+  Merge-Queue Arming Gate* below.
+
 ### A GitHub server error: read the state, then retry once
 
 Three errors that come from GitHub's side, not from the request, all seen

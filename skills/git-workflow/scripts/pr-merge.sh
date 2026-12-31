@@ -79,6 +79,11 @@
 #                                     #   merged or left the queue, also for an
 #                                     #   entry that was queued before this
 #                                     #   call (it is not enqueued again);
+#                                     # - on a merge queue, while the head
+#                                     #   conflicts with the head of an entry
+#                                     #   (see below), until that entry has left
+#                                     #   the queue. When it merged, the call
+#                                     #   ends (exit 1): rebase first;
 #                                     # - while the gate answers merge, but the
 #                                     #   draft state ended less than
 #                                     #   PR_MERGE_CODERABBIT_START_MAX seconds
@@ -120,6 +125,14 @@
 #                                     # never posts; this flag is the one place
 #                                     # the request is written.
 #
+# On a merge queue the head is first merged with the head of each entry by
+# `git merge-tree`, which touches no working tree. On a conflict nothing is
+# enqueued, and the output names the other pull request and the files. A check
+# that cannot run stops nothing: one line on stderr says what was not checked.
+# Its git calls take at most PR_MERGE_QUEUE_CHECK_MAX seconds (default 60). Two
+# calls that run at the same time do not see each other's pull request: queue
+# them one after the other, or use pr-sweep.sh, which does that.
+#
 # Commits that name an AI agent, on a repository whose owner wants none, are
 # listed in a warning on stderr; the merge goes on. The owners are configured
 # as for pr-status.sh (PR_STATUS_NO_AGENT_ATTRIBUTION, see its --help).
@@ -128,7 +141,8 @@
 # With --wait, 0 also when the PR merged at the head the call is bound to while
 # the gate was being waited for.
 # 1 the gate is shut and nothing was attempted, the pull request is a draft
-# (reported at the first read that shows it, also with --wait); with --wait also: the gate
+# (reported at the first read that shows it, also with --wait), or its head
+# conflicts with an entry of the merge queue; with --wait also: the gate
 # turned to a step that is not a waiting one (request-review once the checks
 # have settled), it still answered a waiting step when --max-wait ran out,
 # the entry left the queue unmerged, or was still queued when --max-wait ran
@@ -419,6 +433,183 @@ coderabbit_start_check() {
   fi
 }
 
+# A pull request also reads as CLEAN against its base while it conflicts with one
+# that is already in the merge queue. The queue then removes the later entry with
+# the reason merge_conflict, once after 27 minutes in the queue. So its head is
+# merged with the head of each entry first, by git merge-tree, which touches no
+# working tree and no branch. A conflict turns merge into a wait. A check that
+# cannot run stops nothing: one line on stderr says what was not checked.
+#
+# The commits come from the clone in the current directory when it has them,
+# otherwise from one fetch into a temporary repository, without file contents
+# (git reads the few that a merge needs later). A shallow clone is not used: its
+# merge base can be missing or wrong.
+#
+# Not covered: a pull request that enters the queue between this read and the
+# enqueue, as when two calls run at the same time; a conflict that only a
+# combination of entries causes; and code that merges without a conflict but
+# fails its tests.
+QC_DIR=""; QC_HELD=""; QC_NAMES=""; QC_WHY=""; QC_SAID=""; QC_END=0
+# Seconds for the git calls of one check. Settable for the tests.
+QC_MAX="${PR_MERGE_QUEUE_CHECK_MAX:-60}"
+[[ "$QC_MAX" =~ ^[1-9][0-9]*$ ]] || QC_MAX=60
+trap 'rm -rf "$QC_DIR"' EXIT
+# timeout(1) runs git in a process group of its own, which Ctrl-C does not
+# reach. Without this trap the script would go on to the merge.
+trap 'exit 130' INT
+
+queue_note() { # queue_note <with what>
+  local what="$1"
+  [[ "$what" != "$QC_SAID" ]] || return 0
+  QC_SAID=$what
+  printf 'pr-merge: note: %s#%s was not checked for a conflict with %s\n' "$REPO" "$PR" "$what" >&2
+}
+
+# git within what is left of QC_MAX. Without timeout(1) git may not use the
+# network, because a call that hangs would hold the merge.
+queue_git() {
+  local left=$((QC_END - SECONDS))
+  [[ "$left" -ge 1 ]] || return 124
+  if command -v timeout >/dev/null 2>&1; then
+    GIT_TERMINAL_PROMPT=0 timeout "$left" git "$@" </dev/null 2>/dev/null
+  else
+    GIT_TERMINAL_PROMPT=0 GIT_NO_LAZY_FETCH=1 git "$@" </dev/null 2>/dev/null
+  fi
+}
+
+queue_fetch() { # queue_fetch <sha>...
+  local repo="$QC_DIR/repo.git"
+  command -v timeout >/dev/null 2>&1 || return 1
+  if [[ ! -d "$repo" ]]; then
+    queue_git init -q --bare "$repo" \
+      && queue_git --git-dir="$repo" config remote.origin.url "https://${GH_HOST:-github.com}/$REPO.git" \
+      && queue_git --git-dir="$repo" config credential.helper '' \
+      && queue_git --git-dir="$repo" config --add credential.helper '!gh auth git-credential' \
+      && queue_git --git-dir="$repo" config gc.auto 0 \
+      && queue_git --git-dir="$repo" config maintenance.auto false \
+      || return 1
+  fi
+  queue_git --git-dir="$repo" fetch -q --no-tags --filter=blob:none origin "$@"
+}
+
+# queue_pair <head> <other head> <git option>: merge the two and keep the answer
+# in $QC_DIR/<head>-<other head>: empty for a clean merge, else the files. Fails
+# when git gives no answer. The exit status decides, not the list: a conflict can
+# name no file.
+queue_pair() {
+  local head="$1" other="$2" where="$3" file out rc=0
+  file="$QC_DIR/$head-$other"
+  GIT_NO_LAZY_FETCH=1 queue_git "$where" cat-file -e "$head^{commit}" \
+    && GIT_NO_LAZY_FETCH=1 queue_git "$where" cat-file -e "$other^{commit}" || return 1
+  out=$(queue_git "$where" merge-tree --write-tree --name-only --no-messages "$head" "$other") || rc=$?
+  [[ "$rc" -le 1 && "${out%%$'\n'*}" =~ ^[0-9a-f]{40,64}$ ]] || return 1
+  if [[ "$rc" == "0" ]]; then
+    : > "$file"
+  elif [[ "$out" == *$'\n'* ]]; then
+    printf '%s\n' "${out#*$'\n'}" > "$file"
+  else
+    echo "git names no file" > "$file"
+  fi
+}
+
+# The entries of the queue of the base branch, and what became of the pull
+# requests in QC_HELD, the ones with a conflict. The list alone does not say it:
+# it can read empty for a moment while an entry is still queued, and a pull
+# request that the queue has merged can read as open for some minutes.
+queue_read() {
+  local bound=() num held=""
+  for num in $QC_HELD; do
+    held="$held h$num: pullRequest(number:$num){ state isInMergeQueue
+      timelineItems(last:1, itemTypes:[REMOVED_FROM_MERGE_QUEUE_EVENT]){ nodes{ ... on RemovedFromMergeQueueEvent{ reason } } } }"
+  done
+  if command -v timeout >/dev/null 2>&1; then bound=(timeout "$WAIT_READ_MAX"); fi
+  # shellcheck disable=SC2016  # GraphQL variables, not shell
+  ${bound[@]+"${bound[@]}"} gh api graphql -f owner="${REPO%%/*}" -f name="${REPO##*/}" -f base="$BASEREF" -f query='
+  query($owner:String!,$name:String!,$base:String!){
+    repository(owner:$owner,name:$name){
+      mergeQueue(branch:$base){ entries(first:100){ totalCount nodes{ pullRequest{ number headRefOid } } } }
+      '"$held"'
+    }
+  }' 2>/dev/null
+}
+
+queue_hold() {
+  ACTION="wait"
+  WHY=$QC_WHY
+}
+
+queue_conflict_check() {
+  local head q rows merged queued total num oid file files seen=0 unknown="" missing=()
+  [[ "$ACTION" == "merge" && "$QUEUE" == "true" && "$INQUEUE" != "true" ]] || return 0
+  head=$(jq -r '.headOid // ""' <<<"$STATUS")
+  if ! [[ "$head" =~ ^[0-9a-f]{40}$ && -n "$BASEREF" ]]; then
+    queue_note "the merge queue: pr-status.sh named no head commit or no base branch"
+    return 0
+  fi
+  if ! q=$(queue_read) || ! rows=$(jq -er '.data.repository
+      | [ to_entries[] | select(.key | test("^h[0-9]+$")) | .value + {num: .key[1:]} ] as $held
+      | [ .mergeQueue.entries.nodes[] | .pullRequest.number | tostring ] as $listed
+      | [ ([ $held[] | select(.state == "MERGED" or .timelineItems.nodes[0].reason == "merged") | .num ][0] // "-"),
+          ([ $held[] | select(.isInMergeQueue and (.num | IN($listed[]) | not)) | .num ][0] // "-"),
+          (.mergeQueue.entries.totalCount | tostring) ],
+        (.mergeQueue.entries.nodes[] | .pullRequest | select(. != null) | [ (.number | tostring), .headRefOid ])
+      | @tsv' <<<"$q" 2>/dev/null); then
+    # The conflict that was found stays one, so a failed read does not end the wait.
+    if [[ -n "$QC_HELD" ]]; then queue_hold; return 0; fi
+    queue_note "the merge queue: its entries could not be read"
+    return 0
+  fi
+  IFS=$'\t' read -r merged queued total <<<"$rows"
+  rows=$(tail -n +2 <<<"$rows")
+  if [[ "$merged" != "-" ]]; then
+    ACTION="rebase"
+    WHY="conflicts with #$merged, which has merged. Rebase onto $BASEREF and resolve the conflict. The conflicts that were found: $QC_NAMES"
+    return 0
+  fi
+  # Still queued, but missing from the list.
+  if [[ "$queued" != "-" ]]; then queue_hold; return 0; fi
+  if [[ -n "$rows" && -z "$QC_DIR" ]] && ! QC_DIR=$(mktemp -d); then
+    QC_DIR=""
+    queue_note "the merge queue: no temporary directory"
+    return 0
+  fi
+
+  QC_END=$((SECONDS + QC_MAX))
+  while IFS=$'\t' read -r num oid; do
+    [[ -n "$num" ]] || continue
+    seen=$((seen + 1))
+    [[ "$num" != "$PR" && ! -f "$QC_DIR/$head-$oid" ]] || continue
+    if [[ "$(queue_git rev-parse --is-shallow-repository)" != "false" ]] || ! queue_pair "$head" "$oid" --no-pager; then
+      missing+=("$oid")
+    fi
+  done <<<"$rows"
+  if [[ "${#missing[@]}" -gt 0 ]]; then
+    # One head that cannot be fetched fails the whole fetch, so then each one is
+    # fetched alone.
+    queue_fetch "$head" "${missing[@]}" \
+      || for oid in "${missing[@]}"; do queue_fetch "$head" "$oid"; done
+    for oid in "${missing[@]}"; do queue_pair "$head" "$oid" --git-dir="$QC_DIR/repo.git"; done
+  fi
+
+  QC_HELD=""; QC_NAMES=""
+  while IFS=$'\t' read -r num oid; do
+    [[ -n "$num" && "$num" != "$PR" ]] || continue
+    file="$QC_DIR/$head-$oid"
+    if [[ ! -f "$file" ]]; then
+      unknown="$unknown #$num"
+    elif [[ -s "$file" ]]; then
+      files=$(awk 'NR <= 10 { s = s (NR > 1 ? ", " : "") $0 } END { print s (NR > 10 ? " and " NR - 10 " more" : "") }' "$file")
+      QC_NAMES="$QC_NAMES${QC_NAMES:+; }#$num ($files)"
+      QC_HELD="$QC_HELD $num"
+    fi
+  done <<<"$rows"
+  [[ "$total" -le "$seen" ]] || unknown="$unknown${unknown:+ and} $((total - seen)) more entries"
+  [[ -z "$unknown" ]] || queue_note "${unknown# } in the merge queue"
+  [[ -n "$QC_HELD" ]] || return 0
+  QC_WHY="conflicts with a pull request in the merge queue: $QC_NAMES. The queue would remove $REPO#$PR when the other one merges. After that merge, rebase onto $BASEREF and resolve the conflict. If the other one leaves the queue unmerged, this one can be queued; --wait does that"
+  queue_hold
+}
+
 # With "soft" (the re-reads of --wait), a failed read returns 1 and leaves
 # every variable as the previous read set it: one failed read is not a gate
 # state. Without it, a failed read ends the script with exit 2.
@@ -467,6 +658,7 @@ EOF
   bind_wait_head
   match_head_check
   coderabbit_start_check
+  queue_conflict_check
 }
 
 # A draft is never merged, whatever its checks do. pr-status.sh answers wait for
@@ -606,8 +798,17 @@ EOF
     die "--self-reviewed refused: the attestation must come from the PR author ($SR_AUTHOR); gh is authenticated as $VIEWER"
   fi
   if [ "$SR_HAVE" != "true" ]; then
-    # The comment is permanent, so a merge that will be refused gets none.
+    # The comment is permanent, so a merge that will be refused gets none. With
+    # --wait a conflict with a queue entry is no refusal: it can end.
     step_failures_stop
+    if [[ "$WAIT" != "1" || "$DRY" == "1" ]]; then
+      ACTION="merge"
+      queue_conflict_check
+      if [[ "$ACTION" != "merge" ]]; then
+        printf 'pr-merge: not merging %s#%s — %s: %s\n' "$REPO" "$PR" "$ACTION" "$WHY" >&2
+        exit 1
+      fi
+    fi
     # The body states which of the two demands is being satisfied. Writing
     # "unsatisfiable" where the truth is "a review was required and I wrote it"
     # puts a false claim about a bot into permanent pull-request history.
@@ -1097,7 +1298,7 @@ self_review_due() {
 # the checks, and two calls sat out the checks of
 # lufox-digital/t3x-lf-http-guard#83 and #90 before it came (2026-12-26).
 TMPERR=$(mktemp)
-trap 'rm -f "$TMPERR"' EXIT
+trap 'rm -f "$TMPERR"; rm -rf "$QC_DIR"' EXIT
 stacked_gate() {
   STACKED=""
   STACKED_UNKNOWN=""
