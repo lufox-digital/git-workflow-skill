@@ -1527,7 +1527,7 @@ if [ "$WAIT" = "1" ] && [ "$DRY" != "1" ] && gate_waitable && [ "$INQUEUE" != "t
       "$REPO" "$PR" "$REPO" "$PR" >&2
     exit 2
   fi
-  if is_waiting "$ACTION" && [ "$INQUEUE" != "true" ]; then
+  if is_waiting "$ACTION" && [[ "$INQUEUE" != "true" ]]; then
     printf 'pr-merge: not merging %s#%s — still %s: %s after %ss\n' "$REPO" "$PR" "$ACTION" "$WHY" "$WAIT_MAX" >&2
     time_over_note
     exit "$EXIT_TIME_OVER"

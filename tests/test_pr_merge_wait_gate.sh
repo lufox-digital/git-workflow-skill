@@ -235,7 +235,7 @@ reset
 st status.json await-capacity "$UWHY"
 out=$(run); rc=$?
 check "exit code" "1" "$rc"
-check "no sleep" "" "$(sleeps)"
+check "ends at once" "" "$(sleeps)"
 
 echo "case 6d: the step turns into a refusal at the last read — exit 1, not 75"
 reset
