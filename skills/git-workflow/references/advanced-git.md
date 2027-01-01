@@ -995,6 +995,13 @@ These held up as evidence of use. Take the newest of them:
   where the filesystem records no creation time (9p and drvfs under WSL, some
   network mounts); treat `0` as unknown, never as old.
 
+Before you remove a worktree, also of a merged branch, search the scripts and
+notes that you keep outside the repository for its path. Take the last two parts of
+the path (`grep -rlF -- "<repository>/<worktree>" <directories>`), because a script can
+write the beginning as `~` or `$HOME`. A script for a rollback or a rollout
+can call a program in it, and that shows only when you need the script. Point the
+script to a copy that stays, then remove the worktree.
+
 Idleness only nominates a candidate. Any of these keeps the artifact: the
 role check above (a directory named after the default branch), commits on no
 remote branch, a stash entry for its branch, uncommitted changes, or ignored
