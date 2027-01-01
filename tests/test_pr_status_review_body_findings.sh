@@ -406,7 +406,9 @@ stub t3x-nr-passkeys-be-243.json "$HEAD_243" '[]'
 list_ "--threads prints architecture findings" 0 \
 "3 open finding(s) in the body of 1 review(s)
 review $URL_243
-Architecture Findings" "$MARKUP"
+Architecture Findings
+The documented shell recovery procedure does not reach the component that now controls backend access.
+The removal safeguard protects the last stored passkey, not the last passkey that can satisfy the selected provider." "$MARKUP"
 stub coding_agent_cli_toolset-187.json ce45c7d972a200861eb485ba9d00972e3db5bcf8 '[]'
 WANT=$(cat <<'TEXT'
 Outside diff range comments (1)
@@ -440,7 +442,7 @@ list_ "--threads says zero when every review is answered" 0 \
 cat >"$STUB_DIR/own.json" <<'JSON'
 {"reviews": [{"login": "coderabbitai[bot]", "type": "Bot", "id": 77, "commit_id": "abc",
   "submitted_at": "2026-12-20T00:00:00Z", "html_url": "https://github.com/o/r/pull/7#pullrequestreview-77",
-  "body": "<details>\n<summary>Additional comments: 2</summary>\n\n<details>\n<summary>tools/build.sh (1)</summary>\n\nUse `<div>` and `<ul>`, and keep `<!-- start -->`.\n</details>\n\n<details>\n<summary>commits/list.sh-3-3: 1</summary>\n\n```html\n<p>second</p>\n```\n</details>\n</details>\n\n<details>\n<summary>Tools (2)</summary>\nNOISE-TOOLS\n</details>\n<details>\n<summary>Commits</summary>\nNOISE-COMMITS\n</details>"}]}
+  "body": "<details>\n<summary>Additional comments: 2</summary>\n\n<details>\n<summary>tools/build.sh (1)</summary>\n\nUse `<div>` and `<ul>`, and keep `<!-- start -->`.\n</details>\n\n<details>\n<summary>commits/list.sh-3-3: 1</summary>\n\n```html\n<p>second</p>\n```\n\n~~~html\n<p>third</p>\n~~~\nKeep `` `<b>` `` too.\n</details>\n</details>\n\n<details>\n<summary>Tools (2)</summary>\nNOISE-TOOLS\n</details>\n<details>\n<summary>Commits</summary>\nNOISE-COMMITS\n</details>"}]}
 JSON
 stub "$STUB_DIR/own.json" abc '[]'
 WANT=$(cat <<'TEXT'
@@ -449,6 +451,8 @@ tools/build.sh (1)
 Use `<div>` and `<ul>`, and keep `<!-- start -->`.
 commits/list.sh-3-3: 1
 <p>second</p>
+<p>third</p>
+Keep `` `<b>` `` too.
 TEXT
 )
 list_ "--threads keeps a path named like the layout, and markup in code" 0 "$WANT" "NOISE-TOOLS

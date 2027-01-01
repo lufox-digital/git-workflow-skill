@@ -1060,7 +1060,7 @@ render_review_bodies() {
       gsub("\r"; "") | gsub("(?<l>^|\n)(?:> ?)+"; .l)
       # Markup in code is the finding, not its layout. Control characters are
       # gone already (clean), so one of them can stand for "<" meanwhile.
-      | gsub("(?<c>```[\\s\\S]*?```|`[^`\n]+`)"; .c | gsub("<"; "\u0001"))
+      | gsub("(?<c>(?<f>```+|~~~+)[\\s\\S]*?\\k<f>|(?<!`)(?<s>`+)(?!`)[^\n]*?[^`\n]\\k<s>(?!`))"; .c | gsub("<"; "\u0001"))
       | gsub("<!-- ai-agent-prompt:start -->[\\s\\S]*?<!-- ai-agent-prompt:end -->"; "")
       | gsub("<!--[\\s\\S]*?-->"; "")
       | images
