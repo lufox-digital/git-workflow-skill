@@ -56,15 +56,38 @@ if [ "\${STUB_MODE:-}" = fail ]; then
   echo 'gh: HTTP 502: Bad Gateway' >&2
   exit 1
 fi
-page=1
+page=1; gate=1
 for a in "\$@"; do
-  case "\$a" in cursor=*) page="\${a#cursor=}" ;; esac
+  case "\$a" in
+    cursor=*) page="\${a#cursor=}" ;;
+    *ReviewThreadsPage*) gate=0 ;;
+    repos/*/rules/branches/*) echo '[]'; exit 0 ;;
+  esac
 done
+# --threads also reads the gate, for findings in review bodies: none here; see
+# test_pr_status_review_body_findings.sh.
+if [ "\$gate" = 1 ]; then cat "$STUB_DIR/gate.json"; exit 0; fi
 f="$STUB_DIR/page-\$page.json"
 [ -f "\$f" ] || { echo "gh: no stubbed page \$page" >&2; exit 1; }
 cat "\$f"
 STUB
 chmod +x "$STUB_DIR/gh"
+
+cat > "$STUB_DIR/gate.json" <<'JSON'
+{"data": {"viewer": {"login": "someone"}, "repository": {"nameWithOwner": "o/r",
+  "mergeCommitAllowed": true, "rebaseMergeAllowed": false, "squashMergeAllowed": false, "autoMergeAllowed": true,
+  "pullRequest": {"number": 7, "title": "t", "state": "OPEN", "isDraft": false,
+    "createdAt": "2026-11-12T10:00:00Z", "lastEditedAt": null, "mergeQueue": null, "mergeQueueEntry": null,
+    "mergeable": "MERGEABLE", "mergeStateStatus": "CLEAN", "reviewDecision": "APPROVED",
+    "author": {"login": "someone", "__typename": "User"}, "baseRefName": "main", "headRefName": "f",
+    "headRefOid": "aaa", "isCrossRepository": false, "comments": {"nodes": []},
+    "reviews": {"totalCount": 0, "nodes": []}, "reviewRequests": {"nodes": []}, "reviewThreads": {"nodes": []},
+    "commits": {"nodes": [{"commit": {"oid": "aaa", "committedDate": "2026-11-12T22:00:00Z", "statusCheckRollup": null}}]},
+    "allCommits": {"nodes": [{"commit": {"oid": "aaa", "signature": {"isValid": true}}}]}}}}}
+JSON
+NO_BODIES='
+
+0 open findings in review bodies on o/r#7'
 
 # page <name> <hasNextPage> <endCursor> <totalCount> <threads-json>
 page() {
@@ -178,7 +201,7 @@ thread T_HUMAN (outdated)
   at      : src/a.php:7
   author  : linawolf
     Why is this a **major** change? The old name still works.'
-check "whole listing" "$expected" "$out"
+check "whole listing" "$expected$NO_BODIES" "$out"
 # shellcheck disable=SC2016  # literal text to look for
 for markup in '<!--' '-->' '<details' '</details>' '<summary' '<picture' '<img' '<source' 'Prompt to fix issue' 'hidden note' 'echo "$x"'; do
     lacks "no '$markup' left" "$markup" "$out"
@@ -191,7 +214,7 @@ reset_pages
 page 1 false "" 1 "[$(thread T_DONE true false scripts/y.sh 3 3 coderabbitai 'done')]"
 rc=0; out=$(run 2>&1) || rc=$?
 check "exits 0" "0" "$rc"
-check "says so in one line" "0 unresolved threads on o/r#7" "$out"
+check "says so, and the same for review bodies" "0 unresolved threads on o/r#7$NO_BODIES" "$out"
 
 echo "case 3: threads on two pages are listed together"
 reset_pages

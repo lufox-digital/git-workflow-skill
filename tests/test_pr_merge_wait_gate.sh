@@ -265,6 +265,53 @@ out=$(run --wait); rc=$?
 check "exit code" "0" "$rc"
 check "merged once" "1" "$(merges)"
 
+RULES='could not read repos/o/r/rules/branches/main'
+echo "case 8b: rules-unavailable between two reads is a failed read, not an outcome"
+reset
+st status.1.json wait "$UWHY"
+st status.2.json rules-unavailable "$RULES"
+st status.json merge clean false null OPEN '"head": "feature/x", "base": "main"'
+pr graphql.json MERGED false
+out=$(run --wait); rc=$?
+check "exit code" "0" "$rc"
+check "merged once" "1" "$(merges)"
+
+echo "case 8c: rules-unavailable on the first read — read again too"
+reset
+st status.1.json rules-unavailable "$RULES"
+st status.json merge clean false null OPEN '"head": "feature/x", "base": "main"'
+pr graphql.json MERGED false
+out=$(run --wait); rc=$?
+check "exit code" "0" "$rc"
+check "merged once" "1" "$(merges)"
+
+echo "case 8d: rules-unavailable five times in a row — exit 1, and it says so"
+reset
+st status.1.json wait "$UWHY"
+st status.json rules-unavailable "$RULES"
+out=$(run --wait --interval 20 --max-wait 3600); rc=$?
+check "exit code" "1" "$rc"
+check "one waiting read and five failed ones" "6" "$(grep -c . "$STUB_DIR/json.log")"
+check "nothing merged" "0" "$(merges)"
+says  "names the step" "rules-unavailable: $RULES" "$(cat "$STUB_DIR/err")"
+
+echo "case 8e: a good read in between starts the count again"
+reset
+for n in 1 2 3 4 6 7 8 9; do st "status.$n.json" rules-unavailable "$RULES"; done
+st status.5.json wait "$UWHY"
+st status.json merge clean false null OPEN '"head": "feature/x", "base": "main"'
+pr graphql.json MERGED false
+out=$(run --wait); rc=$?
+check "exit code" "0" "$rc"
+check "merged once" "1" "$(merges)"
+
+echo "case 8f: rules-unavailable without --wait — exit 1 at once"
+reset
+st status.json rules-unavailable "$RULES"
+out=$(run); rc=$?
+check "exit code" "1" "$rc"
+check "no sleep" "" "$(sleeps)"
+
 echo "case 9: the last gate read failed when the wait ran out — exit 2, unknown"
 reset
 st status.1.json wait "$UWHY"

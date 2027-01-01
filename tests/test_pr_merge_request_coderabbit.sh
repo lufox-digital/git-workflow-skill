@@ -255,14 +255,14 @@ out=$(run --wait --request-coderabbit); rc=$?
 err=$(cat "$STUB_DIR/err")
 check "exit code" "1" "$rc"
 check "nothing posted" "0" "$(posts)"
-says  "says CodeRabbit does not review drafts" "is a draft, and CodeRabbit does not review drafts — no @coderabbitai review posted" "$err"
+says  "says that it posts nothing on a draft" "is a draft, and this call posts no @coderabbitai review on a draft" "$err"
 check "no sleep" "" "$(sleeps)"
 reset; comments
 st status.json ready rate-limited '"2026-11-27T11:48:00Z"' true
 out=$(run --wait --request-coderabbit); rc=$?
 check "the ladder's own draft answer: exit 1" "1" "$rc"
 check "nothing posted there either" "0" "$(posts)"
-says  "reported there too" "is a draft, and CodeRabbit does not review drafts" "$(cat "$STUB_DIR/err")"
+says  "reported there too" "is a draft, and this call posts no @coderabbitai review on a draft" "$(cat "$STUB_DIR/err")"
 
 echo "case 5: checks still running — no request until they settle"
 reset; comments

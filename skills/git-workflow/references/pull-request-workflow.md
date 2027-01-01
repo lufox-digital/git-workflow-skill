@@ -125,14 +125,13 @@ one on the head (beyond the 50 newest it reads the rest over REST, and stops
 with an error when that read fails), prints a `review body :` line per review that has such a
 section (count, review id, commit), lists them in `--json` as
 `review_body_findings`, and answers `address-comments` until a PR comment by you
-or the author links that review (on a bot's pull request: by you). Read the
-findings with `gh api repos/<owner>/<repo>/pulls/<number>/reviews/<id> --jq .body`,
-because `--threads` does not show them. The label of a section can be an image
-there: look for `alt="Additional comments"` or `alt="Outside diff"` under the
-heading `#### Inline Comments`. The entries below such a label have no thread.
-Under that heading, entries below a severity image, such as `alt="Minor"`, have
+or the author links that review (on a bot's pull request: by you). `--threads`
+prints the text of each such review that has no answer yet, below the threads and
+with its link. Under `#### Inline Comments`, the entries below the label
+`Additional comments` or `Outside diff` have no thread.
+Under that heading, entries below a severity label, such as `Minor`, have
 a thread and are answered there. Entries under `#### Architecture Findings` also
-have a severity image, but never a thread: answer them in the PR comment. Fix or
+have a severity label, but never a thread: answer them in the PR comment. Fix or
 reject each finding, then say in a PR comment what was done and put the link of
 the review into it
 (`https://github.com/<owner>/<repo>/pull/<number>#pullrequestreview-<id>`; the
@@ -487,7 +486,8 @@ These properties decide whether waiting for CodeRabbit is worth anything:
 
 - **It skips drafts, and its check still passes.** Unless the repository's
   `.coderabbit.yaml` sets `reviews.auto_review.drafts: true`, a draft PR gets no
-  review, its check still reports `pass`, and the summary comment says
+  review until somebody asks for one (see "Start the bot reviews while the pull
+  request is a draft" in this file), its check still reports `pass`, and the summary comment says
   `Draft PR not reviewed`. On a draft that green check is not evidence of a
   review. `gh pr ready` starts the review, and its verdict overwrites that same
   comment in place, so nothing new appears in the comment list — read it by
@@ -659,16 +659,19 @@ gate; it is the gate's own fallback, and it is worth doing properly: in the same
 session, the one PR CodeRabbit *did* review returned a genuine defect, and the
 hand review of the remaining three found four more.
 
-**On a DRAFT PR the request is silently dropped.** The REST call above answers
-200, but the returned object's `requested_reviewers` stays `[]` and no review
-ever starts — nothing errors, the request just does not take. A
-`copilot_code_review` ruleset triggers its review only when the PR leaves
-draft (`gh pr ready`). So do not diagnose a "broken" reviewer request on a
-draft: mark ready first, then check `requested_reviewers` / the reviews list.
-The 2xx-is-not-proof rule applies — read the response body, not the status.
-(Observed 2026-08-26, netresearch/ldap-manager#659: two 200-acknowledged
-requests on the draft, zero effect; the ruleset review fired within a minute
-of `gh pr ready`.)
+**Start the bot reviews while the pull request is a draft, when a person approves
+the exact head.** By default neither CodeRabbit nor a `copilot_code_review` ruleset
+reviews a draft. Both start when the draft ends, so their findings arrive after
+the approval, and each fix needs a new one. Ask for both on the draft: post
+`@coderabbitai review` and request Copilot with the POST call at the start of "Never
+merge an unreviewed PR". Fix what they find, and ask both again after each push, until
+the head has no open finding. Then ask for the approval of that head. On
+lufox-digital/t3x-nr-mcp-agent#439, a draft, both delivered a review within 13
+minutes. Confirm the Copilot request on the timeline of the pull request
+(`review_requested`, `copilot_work_started`), not in the answer to the call, which
+never names a bot. On netresearch/ldap-manager#659 (2026-08-26) two requests on a
+draft brought no review. When no review comes, it starts only at `gh pr ready`, so
+ask for the approval after that.
 
 #### A failed Copilot review looks exactly like a delivered one
 
@@ -802,6 +805,10 @@ afterwards:
    lufox-digital/phpbu-docker#235, a documented command sent the output of `cosign`
    to `jq` without `pipefail`, so it ended with exit 0 when `cosign` refused the
    signature.
+
+When the code asks whether a constant, a function or an extension exists, ask the
+same question in its test, and test the other answer too. A test that uses the
+constant without asking fails on each platform of the CI matrix that lacks it.
 
 Fix what fails, add the input as a test case and push. Then record the review of
 the new head as the next section describes.
