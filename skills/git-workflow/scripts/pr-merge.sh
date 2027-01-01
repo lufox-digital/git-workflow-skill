@@ -74,7 +74,9 @@
 #                                     #   answers merge, then merge; the same
 #                                     #   for request-review while the checks
 #                                     #   have not settled (checks_settled
-#                                     #   false), as pr-status.sh --watch does;
+#                                     #   false), as pr-status.sh --watch does,
+#                                     #   and for rules-unavailable until the
+#                                     #   read has failed 5 times in a row;
 #                                     # - on a merge queue, until the entry has
 #                                     #   merged or left the queue, also for an
 #                                     #   entry that was queued before this
@@ -118,8 +120,8 @@
 #                                     # when a request made after the reset is
 #                                     # not refused by CodeRabbit, when the
 #                                     # reset lies past --max-wait, nor on a
-#                                     # draft (CodeRabbit does not review
-#                                     # drafts; that is reported). Refused again
+#                                     # draft (a draft is not merged; that is
+#                                     # reported). Refused again
 #                                     # at the same reset: exit 1.
 #                                     # Only with --wait. pr-status.sh itself
 #                                     # never posts; this flag is the one place
@@ -214,6 +216,8 @@ WAIT_INTERVAL=20; WAIT_MAX=3600; WAIT_TUNED=0
 # One read during --wait may take at most this long (the bound pr-status.sh
 # puts on its own rate-limit lookup).
 WAIT_READ_MAX=15
+# Failed reads of the branch rules in a row; see gate_waitable.
+RULES_MISSES=0; RULES_MISSES_MAX=5
 # EX_TEMPFAIL of sysexits.h: the time is over, and nothing was refused.
 EXIT_TIME_OVER=75
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -667,6 +671,7 @@ EOF
   fi
   STATUS=$st; ACTION=$a; WHY=$w; REPO=$r; PR=$p; QUEUE=$q; INQUEUE=$iq
   PRSTATE=$ps; METHODS=$m; CROSS=$c; DRAFT=$d; HEADREF=$h; BASEREF=$b
+  if [[ "$ACTION" = "rules-unavailable" ]]; then RULES_MISSES=$((RULES_MISSES + 1)); else RULES_MISSES=0; fi
   attribution_warn
   unnamed_check
   bind_wait_head
@@ -684,7 +689,7 @@ EOF
 draft_stop() {
   [[ "$DRAFT" = "true" ]] || return 0
   if [[ "$REQUEST_CR" = "1" ]]; then
-    printf 'pr-merge: --request-coderabbit: %s#%s is a draft, and CodeRabbit does not review drafts — no @coderabbitai review posted.\n' \
+    printf 'pr-merge: --request-coderabbit: %s#%s is a draft, and this call posts no @coderabbitai review on a draft.\n' \
       "$REPO" "$PR" >&2
   fi
   printf 'pr-merge: not merging %s#%s — it is a draft. Mark it ready (gh pr ready %s --repo %s) and run this again.\n' \
@@ -1180,12 +1185,12 @@ checks_unsettled_review() {
   printf '%s' "$STATUS" | jq -e '.checks_settled == false' >/dev/null 2>&1
 }
 
-# Said once per call: CodeRabbit answers a draft with "Draft PR not reviewed",
-# so a request there spends the hourly allowance on nothing.
+# Said once per call: a draft is not merged, so the request would spend the
+# hourly allowance without a merge at the end.
 cr_draft_note() {
   [ "$CR_STATE" = "draft" ] && [ -z "$CR_DRAFT_SAID" ] || return 0
   CR_DRAFT_SAID=1
-  printf 'pr-merge: --request-coderabbit: %s#%s is a draft, and CodeRabbit does not review drafts — no @coderabbitai review posted. Mark it ready (gh pr ready %s --repo %s) and run this again.\n' \
+  printf 'pr-merge: --request-coderabbit: %s#%s is a draft, and this call posts no @coderabbitai review on a draft. Mark it ready (gh pr ready %s --repo %s) and run this again.\n' \
     "$REPO" "$PR" "$PR" "$REPO" >&2
 }
 
@@ -1204,8 +1209,13 @@ rerun_advice() {
   fi
 }
 
+# rules-unavailable says that one read of the branch rules failed, which is no
+# state of the pull request. GitHub leaves single requests unanswered, so --wait
+# reads again. A read that fails RULES_MISSES_MAX times in a row is the caller's
+# step: a token without access to the rules never gets an answer.
 gate_waitable() {
   is_waiting "$ACTION" && return 0
+  [[ "$ACTION" = "rules-unavailable" && "$RULES_MISSES" -lt "$RULES_MISSES_MAX" ]] && return 0
   checks_unsettled_review && return 0
   case "$CR_STATE" in retry|hold|inflight) return 0 ;; *) return 1 ;; esac
 }
